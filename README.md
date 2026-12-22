@@ -21,16 +21,39 @@ paseo plugin install git:csteeg/paseo-goals
 - **Monitor** reads status. **Manual** allows an explicit proposal. **Suggest** lets the agent propose substantial tasks. Start proposals yourself.
 - **Smart** lets the current model choose clear, iterative tasks. **Always** includes short execution requests. Both modes instruct the agent to leave questions and brainstorming alone. Classification depends on the model.
 - The plugin adds a tool and instructions to eligible chats. It leaves the original message intact. A native start sends a separate `/goal` command to an idle agent. There is no independent scheduler or extra model call for every message.
-- The agent reports evidence. The user confirms or rejects it. A provider finishing a task does not verify the acceptance criteria. Scope changes suggested by the agent need approval.
+- The agent reports evidence. The user can confirm or reject it. A provider finishing a task does not verify the acceptance criteria. Scope changes suggested by the agent need approval.
+
+## Verification
+
+Choose the level before creating a goal. Each goal retains that level. Old records use Basic. To run a new independent check, the host setting must still match the goal. The UI can request another check after an error.
+
+| Level           | Completion                                                                                                            |
+| --------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Off             | The provider or user finishes the task. The UI labels this unverified.                                                |
+| Basic (default) | Each criterion needs confirmation or matching CI evidence.                                                            |
+| Independent     | A separate background Codex agent reviews the result. It needs a configured Codex provider, even for a Claude worker. |
+| Strict          | The independent check must pass and you must approve the result in the UI.                                            |
+
+The check runs on an idle, completed native goal, or after **Uitvoering afronden** for locally tracked work. The verifier receives the recorded request, objective, constraints, criteria, current evidence and commit in a new session. It can read the working folder. This uses model tokens and shares those inputs with the configured provider. Enable only in trusted workspaces. The worker can supply the recorded request. Review it before relying on the result.
+
+The plugin requests a read-only sandbox and verifies the provider options before sending data. The agent gets no automatic approvals from Goals. Other installed integrations and provider permissions remain part of the trust boundary. Incomplete, duplicate or unrecognized findings, missing evidence, stale revisions and interruptions cannot pass. A model judgment is fallible. Use human review for important decisions. A verifier never grants a PR approval or merge.
+
+Automatic repair is off by default. When enabled for code goals it can send a follow-up to the original idle chat on a definite failure, referencing only criterion IDs. The default limit is two attempts, adjustable from zero to five. A repeated failure on the same commit, a question or inconclusive evidence stops automatic work. An interrupted send is never replayed automatically.
+
+## Optional C4 link
+
+On the same daemon, enable an active mode and the link in both plugins. Reopen a work-item chat. Paseo Goals alone manages interactive goals. C4 supplies the story identity, plan, acceptance criteria and PR checks. It can request summaries of linked goals and check plan ownership. Personal goals stay local. The Goals dashboard shows C4 PR Readiness, Review and Autofix as read-only projections. Only C4 schedules PR jobs. A missing peer blocks linked writes and leaves standalone chats usable.
+
+Discovery files under `PASEO_HOME/goal-link` are private to the profile. Each active writer starts a loopback listener with a fresh key. Requests and replies use authenticated encryption. Keep the profile directory private, including its Windows ACL. There is no shared goal database. The link polls every four seconds and validates the story again for live reads. No automatic import of earlier C4 draft records.
 
 ## Compatibility and storage
 
-Tested with the Paseo 0.20.2 daemon and 0.19 SDK. Native controls depend on a matching session, readable state and an advertised goal command. Codex uses a read-only local goal database. Claude Code uses the current session's local transcript. Claude pause clears its native goal and explicit resume starts it again. Other providers support local tracking only. Native command tests use simulated agents. Live model behavior still needs validation.
+Requires Paseo 0.20.2 or newer. Tested on the 0.20.2 daemon using the 0.19 SDK. Native controls depend on a matching session, readable state and an advertised goal command. Codex uses a read-only local goal database. Claude Code uses the current session's local transcript. Claude pause clears its native goal and explicit resume starts it again. Other providers support local tracking only. Native command tests use simulated agents. Live model behavior still needs validation.
 
-The plugin reserves ordinary chats. It skips managed jobs, history and sessions marked for another integration. C4 can be installed alongside it and owns its work-item sessions and PR jobs. There is no sharing of goal files between plugins. Avoid older plugins that also issue goal commands.
+Ordinary chats work without C4. Imports, managed jobs and other integrations do not get an active tool. Avoid older plugins that also issue goal commands.
 
 By default, the daemon stores its own JSON history and writer lock under `PASEO_HOME/paseo-goals` or `~/.paseo/paseo-goals`. Set `PASEO_GOALS_DATA` to an absolute, private, per-profile directory to override this. Goal details can contain sensitive text. Keep credentials and confidential material out of them. Stop a goal before deleting its local history. Deleting a record does not erase the provider's chat transcript.
 
 ## Development
 
-Use Node.js 24 and run `npm ci` followed by `npm run check`. The tests use temporary directories, fake provider sessions and synthetic evidence. The `GoalSources` interface is optional. This standalone host supplies no external tracker, PR scheduler or automatic account handoff.
+Use Node.js 24 and run `npm ci` followed by `npm run check`. The tests use temporary directories, fake provider sessions and synthetic evidence. The `GoalSources` interface is optional. The C4 adapter is optional. This plugin has no PR scheduler or automatic account handoff.

@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { homedir, tmpdir } from "node:os";
 import { join, isAbsolute } from "node:path";
-import { open, rm, lstat, mkdir } from "node:fs/promises";
+import { open, rm, lstat, mkdir, writeFile, rename } from "node:fs/promises";
 import type { DatabaseSync } from "node:sqlite";
 
 export function dataPath() {
@@ -90,4 +90,17 @@ export function singleWriter(folder: string) {
       db = undefined;
     },
   };
+}
+
+export async function publishEndpoint(folder: string, name: string, data: string) {
+  await folderReady(folder);
+  const info = await lstat(folder);
+  if (process.platform !== "win32" && ((info.mode & 0o077) !== 0 || info.uid !== process.getuid?.())) throw Error();
+  const tmp = join(folder, crypto.randomUUID() + ".tmp");
+  try {
+    await writeFile(tmp, data, { mode: 0o600, flag: "wx" });
+    await rename(tmp, join(folder, name));
+  } finally {
+    await rm(tmp, { force: true });
+  }
 }

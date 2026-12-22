@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Host as Paseo } from "./ports.ts";
 import { goalChange, goalRead, goalsWatch } from "../../shared/rpc/goals.ts";
 import { goalAction, type GoalMode } from "../../shared/goals/model.ts";
-import { eligible, instruction, toolName } from "./policy.ts";
+import { eligible, instruction, toolName, targetOf } from "./policy.ts";
 import { Goals, reason, type GoalDeps } from "./service.ts";
 import { requireGoal } from "./state.ts";
 
@@ -56,6 +56,8 @@ function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string) {
                 step: g.step,
                 question: g.question,
                 message: g.message,
+                verification: g.verification,
+                findings: g.audit?.state === "failed" ? g.audit.items : [],
                 native: g.native,
                 stale: g.stale,
                 scopeChange: !!g.pendingScope || !!g.incoming,
@@ -132,19 +134,38 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
       return;
     }
     const settings = await deps.settings();
+    const target = targetOf(request.labels, request.metadata);
+    if (target !== null && (!deps.sources || (deps.sources.prepare && !(await deps.sources.prepare(target))))) {
+      close(request.agentId);
+      return;
+    }
     const passive = request.reason === "import" || request.tools.some((t) => goalToolNames.has(t.name));
     const nonce = goals.opened(request.agentId, passive);
     const mode = goals.mode(request.agentId, settings);
     if (mode === "off" || mode === "monitor") return;
-    return { tool: tool(goals, request.agentId, mode, nonce), prompt: instruction(mode) };
+    return {
+      tool: tool(goals, request.agentId, mode, nonce),
+      prompt:
+        instruction(mode) +
+        (target === null
+          ? ""
+          : " Read linked story criteria via paseo_goal. Use c4_progress for the story plan. Use checkPr only if passing CI is required."),
+    };
   }
   function ended(p: Paseo, id: string, success: boolean) {
     cancel(id);
-    if (closed || !goals.summaries().some((g) => g.agentId === id)) return;
+    if (closed) return;
     // Do not await ref.send from a blocking turn hook. Wait for the daemon to publish its idle state.
     const timer = setTimeout(() => {
       timers.delete(id);
-      void goals.afterTurn(p, id, success).catch(() => {});
+      void deps
+        .settings()
+        .then(async (settings) => {
+          if (closed || settings.goalMode === "off" || settings.goalMode === "monitor" || !settings.goalStandaloneDisabled) return;
+          await goals.init();
+          if (!closed && goals.summaries().some((g) => g.agentId === id)) await goals.afterTurn(p, id, success);
+        })
+        .catch(() => {});
     }, 400);
     timer.unref?.();
     timers.set(id, timer);
@@ -152,6 +173,9 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
   return {
     goals,
     refresh,
+    useHost: (p: Paseo) => {
+      host = p;
+    },
     opening,
     ended,
     close,

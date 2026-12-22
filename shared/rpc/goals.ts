@@ -10,6 +10,7 @@ export const goalResponse = z.object({
   message: z.string(),
   writable: z.boolean(),
   nativeAvailable: z.boolean(),
+  linked: z.boolean().optional(),
 });
 export type GoalResponse = z.infer<typeof goalResponse>;
 export const goalRead = defineRpc({ name: "goals.read", input: goalRequest, output: goalResponse });

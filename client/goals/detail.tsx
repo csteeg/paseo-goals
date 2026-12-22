@@ -12,7 +12,7 @@ type Palette = PluginSurfaceProps["theme"]["colors"];
 import { Action, Field, row, type Controls } from "./controls.tsx";
 import { GoalEditor } from "./editor.tsx";
 import { useGoals } from "./use-goals.ts";
-import { forAgent, goalControls, released, scopeDiff, terminal } from "./view.ts";
+import { criteriaDiff, forAgent, goalControls, released, scopeDiff, terminal } from "./view.ts";
 import { modes } from "./settings.tsx";
 
 const date = (at: string) => new Date(at).toLocaleString("nl-NL");
@@ -92,9 +92,21 @@ function Evidence({
 }
 
 function ScopeChanges({ goal, c, busy, submit, writable }: { goal: Detail; writable: boolean } & Controls) {
-  if (!goal.pendingScope) return null;
+  if (!goal.pendingScope && !goal.incoming) return null;
+  const story = goal.criteria.filter((item) => item.source === "story").map((item) => item.text);
   return (
     <View style={{ borderRadius: 8, borderWidth: 1, borderColor: c.statusWarning, padding: 12, gap: 8 }}>
+      {goal.incoming && (
+        <>
+          <Text style={{ color: c.statusWarning, fontWeight: "600" }}>Story gewijzigd</Text>
+          <Text selectable style={{ color: c.foreground }}>
+            {criteriaDiff(story, goal.incoming).join("\n") || "De volgorde van de criteria is gewijzigd."}
+          </Text>
+          {writable && (
+            <Action c={c} label="Nieuwe storycriteria overnemen" disabled={busy} onPress={() => void submit({ kind: "acceptSource" })} />
+          )}
+        </>
+      )}
       {goal.pendingScope && (
         <>
           <Text style={{ color: c.statusWarning, fontWeight: "600" }}>Voorstel van de agent</Text>
@@ -141,7 +153,7 @@ function RecordView({
     <>
       <View style={{ gap: 5 }}>
         <Text style={muted}>
-          Persoonlijk · {goal.provider}
+          {goal.story ? "AB#" + goal.story.id : "Persoonlijk"} · {goal.provider}
           {!goal.native && " · Alleen bijhouden"}
           {goal.seconds != null && " · " + duration(goal.seconds)}
         </Text>
@@ -171,6 +183,42 @@ function RecordView({
           {goal.scope.constraints}
         </Text>
       )}
+      <View style={{ gap: 6, borderColor: c.border, borderWidth: 1, borderRadius: 10, padding: 12 }}>
+        <Text style={{ color: c.foreground, fontWeight: "600" }}>
+          Verificatie · {goal.verification}
+          {goal.repairs > 0 ? " · " + goal.repairs + " herstelrondes" : ""}
+        </Text>
+        {goal.audit && (
+          <>
+            <Text style={{ color: goal.audit.state === "passed" ? c.statusSuccess : c.statusWarning }}>
+              {goal.audit.state === "obsolete" ? "Verouderde controle. Controleer opnieuw." : goal.audit.message}
+            </Text>
+            {goal.audit.reviewer && (
+              <Text selectable style={muted}>
+                Codex · {goal.audit.reviewer} · {date(goal.audit.at)}
+              </Text>
+            )}
+            {goal.audit.items.map((v) => (
+              <View key={v.criterionId} style={{ gap: 2 }}>
+                <Text style={{ color: v.result === "pass" ? c.statusSuccess : c.statusWarning }}>
+                  {v.result === "pass" ? "Voldaan" : v.result === "fail" ? "Afgekeurd" : "Onvoldoende bewijs"} ·{" "}
+                  {goal.criteria.find((x) => x.id === v.criterionId)?.text}
+                </Text>
+                <Text selectable style={{ color: c.foreground }}>
+                  {v.finding}
+                </Text>
+              </View>
+            ))}
+            {goal.audit.state === "passed" &&
+              goal.verification === "strict" &&
+              !goal.audit.approved &&
+              writable &&
+              goal.state === "review" &&
+              canConfirm &&
+              command("Goedkeuren en afronden", { kind: "approveVerification" }, true)}
+          </>
+        )}
+      </View>
       <ScopeChanges goal={goal} writable={writable && !final} c={c} busy={busy} submit={submit} />
       {writable && goal.native && goal.provider === "claude" && !final && (
         <Text style={muted}>Bij pauzeren stopt de huidige Claude-run. Hervatten start hetzelfde doel opnieuw.</Text>
@@ -180,7 +228,13 @@ function RecordView({
         {actions.pause && command("Pauzeren", { kind: "pause" })}
         {actions.resume && !goal.pendingScope && !goal.incoming && command("Hervatten", { kind: "resume" }, true)}
         {canEdit && <Action c={c} label="Bijsturen" disabled={busy} onPress={edit} />}
-        {actions.verify && command("Controleren", { kind: "verify" })}
+        {actions.verify &&
+          goal.audit?.state !== "running" &&
+          goal.audit?.state !== "passed" &&
+          command(
+            goal.state === "review" && ["independent", "strict"].includes(goal.verification) ? "Onafhankelijk controleren" : "Controleren",
+            { kind: "verify" },
+          )}
         {writable && !goal.native && goal.state === "active" && !goal.question && command("Uitvoering afronden", { kind: "finish" })}
         {data.writable && final && newGoal && <Action c={c} label="Nieuwe Goal" disabled={busy} onPress={newGoal} />}
         {actions.remove && !confirm && (
@@ -388,6 +442,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProp
         <GoalEditor
           key={goal?.id ?? "new"}
           {...controls}
+          linked={!!data.linked}
           native={data.nativeAvailable}
           before={editor && editor !== "new" ? editor.scope : undefined}
           changed={scopeChanged}

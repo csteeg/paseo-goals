@@ -24,10 +24,10 @@ const first: GoalSummary = {
 
 test("a live question takes precedence, a stale label never asks an old question", () => {
   assert.equal(pill(undefined), "Goal");
-  assert.equal(pill(first), "Goal · 2/3 bevestigd · Testen");
+  assert.equal(pill(first), "AB#8 · 2/3 bevestigd · Testen");
   const waiting = { ...first, question: "🚀".repeat(60) };
   assert.equal(pill(waiting), "🚀".repeat(45) + "…");
-  assert.equal(pill({ ...waiting, stale: true }), "Goal · Verouderd");
+  assert.equal(pill({ ...waiting, stale: true }), "AB#8 · Verouderd");
 });
 
 test("session and overview retain loose goals and prefer open goals to newer history", () => {

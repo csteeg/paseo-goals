@@ -50,6 +50,42 @@ export function GoalSettings({ values, save }: SettingsProps) {
           hint={hints[goalMode] + " Heropen bestaande sessies om de instructies bij te werken."}
           onValueChange={(mode) => save({ goalMode: mode })}
         />
+        <SettingsSelect
+          label="Verificatie voor nieuwe doelen"
+          value={values.verification}
+          options={[
+            { value: "off", label: "Uit" },
+            { value: "basic", label: "Basic" },
+            { value: "independent", label: "Independent" },
+            { value: "strict", label: "Strict" },
+          ]}
+          hint="Basic vereist bevestigd bewijs. Independent laat een aparte Codex-agent de opdracht, criteria, bewijs en code controleren. Dit kost tokens. Strict vraagt daarna je akkoord."
+          onValueChange={(verification) => save({ verification })}
+        />
+        {(values.verification === "strict" || values.verification === "independent") && (
+          <>
+            <SettingsSwitch
+              label="Automatisch herstel na afkeuring"
+              value={values.autoRepair}
+              onValueChange={(autoRepair) => save({ autoRepair })}
+              hint="Alleen voor code met een schone commit. De oorspronkelijke chat krijgt een herstelopdracht. PR-rondes blijven bij C4."
+            />
+            {values.autoRepair && (
+              <SettingsSelect
+                label="Maximaal aantal herstelrondes"
+                value={String(values.repairBudget)}
+                options={["0", "1", "2", "3", "4", "5"].map((value) => ({ value, label: value }))}
+                onValueChange={(value) => save({ repairBudget: Number(value) })}
+              />
+            )}
+          </>
+        )}
+        <SettingsSwitch
+          label="C4 koppelen"
+          value={values.c4}
+          onValueChange={(c4) => save({ c4 })}
+          hint="Zet ook de koppeling in C4 aan en kies in beide plugins een actieve modus. Deel alleen samenvattingen van gekoppelde storydoelen. Heropen daarna de storychat."
+        />
       </SettingsCard>
     </SettingsSection>
   );

@@ -14,7 +14,7 @@ export const goalSummary = z.object({
   workspaceId: z.string().nullable(),
   provider: z.string(),
   title: text(160),
-  state: z.enum(["draft", "active", "paused", "blocked", "limited", "review", "verified", "stopped", "pending", "conflict"]),
+  state: z.enum(["draft", "active", "paused", "blocked", "limited", "review", "completed", "verified", "stopped", "pending", "conflict"]),
   confirmed: z.number(),
   total: z.number(),
   updatedAt: z.string(),
@@ -53,7 +53,23 @@ export const goalVersion = z.object({
   criteria: z.array(criterion),
   revision: z.number(),
 });
+export const verificationMode = z.enum(["off", "basic", "independent", "strict"]);
+export const verdict = z.strictObject({ criterionId: text(80), result: z.enum(["pass", "fail", "unknown"]), finding: text(600) });
+export const report = z.strictObject({ items: z.array(verdict).min(1).max(81) });
+export const audit = z.object({
+  token: z.string(),
+  fingerprint: z.string(),
+  state: z.enum(["running", "passed", "failed", "error", "obsolete"]),
+  reviewer: z.string().nullable(),
+  at: z.string(),
+  approved: z.boolean(),
+  items: z.array(verdict),
+  message: z.string(),
+});
 export const goalDetail = goalSummary.extend({
+  verification: verificationMode.default("basic"),
+  audit: audit.nullable().default(null),
+  repairs: z.number().int().nonnegative().default(0),
   pendingScope: goalScope.nullable(),
   plan: z.array(z.object({ title: z.string(), status: z.string() })),
   scope: goalScope,
@@ -75,7 +91,19 @@ export const goalAction = z.discriminatedUnion("kind", [
   z.object({ kind: z.enum(["confirm", "reject", "evidence"]), criterionId: text(80), note: text(600) }),
   z.object({ kind: z.literal("mode"), mode: goalMode.nullable() }),
   z.object({
-    kind: z.enum(["start", "pause", "resume", "stop", "verify", "finish", "acceptSource", "delete", "acceptRevision", "dismissRevision"]),
+    kind: z.enum([
+      "start",
+      "pause",
+      "resume",
+      "stop",
+      "verify",
+      "finish",
+      "acceptSource",
+      "delete",
+      "acceptRevision",
+      "dismissRevision",
+      "approveVerification",
+    ]),
   }),
 ]);
 export type GoalAction = z.infer<typeof goalAction>;

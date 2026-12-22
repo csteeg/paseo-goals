@@ -2,7 +2,7 @@ import { goalActionLabel, goalCountLabel, goalQuestion, goalStateLabel } from ".
 import type { GoalScope, GoalSummary } from "../../shared/goals/model.ts";
 
 export function terminal(goal: GoalSummary) {
-  return goal.state === "stopped" || goal.state === "verified";
+  return goal.state === "stopped" || goal.state === "completed" || goal.state === "verified";
 }
 
 export const filters = [
@@ -25,7 +25,7 @@ export function forAgent(goals: GoalSummary[], agentId: string) {
 export function pill(goal: GoalSummary | undefined) {
   if (!goal) return "Goal";
   const question = goalQuestion(goal);
-  const title = "Goal";
+  const title = goal.story ? "AB#" + goal.story.id : "Goal";
   const status = goal.total && !goal.stale ? goalCountLabel(goal) : goalStateLabel(goal);
   const action = goalActionLabel(goal);
   const text = question ?? [title, status, ...(action === status ? [] : [action])].join(" · ");
@@ -59,7 +59,7 @@ export function scopeDiff(before: GoalScope, after: GoalScope) {
 }
 
 export function released(goal: GoalSummary) {
-  return goal.state === "stopped" || (goal.state === "verified" && !goal.native);
+  return goal.state === "stopped" || ((goal.state === "completed" || goal.state === "verified") && !goal.native);
 }
 
 export function goalControls(goal: GoalSummary, writable: boolean, nativeAvailable: boolean) {

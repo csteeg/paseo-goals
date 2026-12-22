@@ -1,4 +1,11 @@
-import { useSettings, type PluginClientContext, type PluginSurfaceProps, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { prGoalsWatch, prTemplates, type PrGoal } from "./shared/goals/pr.ts";
+import {
+  useSubscription,
+  useSettings,
+  type PluginClientContext,
+  type PluginSurfaceProps,
+  type PluginSidebarItemProps,
+} from "@getpaseo/plugin/client";
 import { ScrollView, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View, Pressable } from "react-native";
@@ -34,6 +41,59 @@ function Link({ currentScreen, openScreen }: PluginSidebarItemProps) {
       active={currentScreen?.screenId === "goals"}
       onPress={() => openScreen({ screenId: "goals" })}
     />
+  );
+}
+const noArgs = {};
+function PrList({ theme, onlyOpen, attention }: { theme: PluginSurfaceProps["theme"]; onlyOpen: boolean; attention: boolean }) {
+  const c = theme.colors;
+  const [data, set] = useState<{ problem: string | null; goals: PrGoal[] } | null>(null);
+  const [selected, expand] = useState<string | null>(null);
+  useSubscription(prGoalsWatch, noArgs, (event) => set(event));
+  if (!data || data.problem) return <Text style={{ color: c.foregroundMuted }}>{data?.problem ?? "C4 laden…"}</Text>;
+  const roots = data.goals.filter(
+    (g) =>
+      g.template === "readiness" &&
+      (!attention || g.state === "blocked") &&
+      (!onlyOpen || !["verified", "closed", "superseded"].includes(g.state)),
+  );
+  return (
+    <View style={{ gap: 10 }}>
+      <Text style={{ color: c.foreground, fontWeight: "600" }}>C4 · PR Readiness ({roots.length})</Text>
+      {roots.map((root) => (
+        <View key={root.id} style={{ gap: 6, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: c.border }}>
+          <Pressable accessibilityRole="button" onPress={() => expand(selected === root.id ? null : root.id)}>
+            <Text style={{ color: c.foreground, fontWeight: "600" }}>{root.url}</Text>
+            <Text style={{ color: root.state === "verified" ? c.statusSuccess : c.foregroundMuted }}>
+              {root.state} · {root.head.slice(0, 10)} · {root.reason}
+            </Text>
+          </Pressable>
+          {selected === root.id && (
+            <>
+              {root.criteria.map((item) => (
+                <Text key={item.label} style={{ color: c.foreground }}>
+                  {item.met ? "✓" : "○"} {item.label}
+                </Text>
+              ))}
+              {data.goals
+                .filter((child) => child.parentId === root.id)
+                .map((child) => (
+                  <View key={child.id}>
+                    <Text style={{ color: c.foreground }}>
+                      {prTemplates[child.template].title} · {child.head.slice(0, 10)} · {child.state}
+                    </Text>
+                    <Text style={{ color: c.foregroundMuted }}>{child.reason}</Text>
+                    {child.attempts.map((a, i) => (
+                      <Text key={i} style={{ color: c.foregroundMuted }}>
+                        {a.agentId} · {a.sessionId} · {a.status}
+                      </Text>
+                    ))}
+                  </View>
+                ))}
+            </>
+          )}
+        </View>
+      ))}
+    </View>
   );
 }
 function List({ host, theme, navigation }: PluginSurfaceProps) {
@@ -97,6 +157,9 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
               </Pressable>
             ))}
           </View>
+          {settings.values.c4 && settings.values.goalStandaloneDisabled && settings.values.goalMode !== "monitor" && (
+            <PrList theme={theme} onlyOpen={filter !== "all"} attention={filter === "attention"} />
+          )}
           {!items.length && (
             <Text style={{ color: c.foregroundMuted }}>
               {goals.length
@@ -114,6 +177,7 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
               style={{ gap: 6, padding: 14, borderWidth: 1, borderRadius: 12, borderColor: c.border, backgroundColor: c.surface1 }}
             >
               <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
+                {g.story ? "AB#" + g.story.id + " · " : ""}
                 {g.provider} · {new Date(g.updatedAt).toLocaleString("nl-NL")}
               </Text>
               <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "600" }}>{g.title}</Text>

@@ -9,6 +9,7 @@ const labels: Record<GoalSummary["state"], string> = {
   blocked: "Geblokkeerd",
   review: "Controle nodig",
   conflict: "Conflict",
+  completed: "Afgerond zonder controle",
   verified: "Geverifieerd",
   stopped: "Gestopt",
 };
@@ -19,7 +20,7 @@ export const goalCountLabel = (goal: GoalSummary) =>
 
 /** Only an actionable request, never a quota or old prompt, asks the developer for input. */
 export const goalQuestion = (goal: GoalSummary) =>
-  goal.stale || ["verified", "stopped", "limited", "paused"].includes(goal.state) ? null : goal.question?.trim() || null;
+  goal.stale || ["completed", "verified", "stopped", "limited", "paused"].includes(goal.state) ? null : goal.question?.trim() || null;
 
 export const goalActionLabel = (goal: GoalSummary) =>
   goalQuestion(goal) ?? ((!goal.stale && goal.state === "active" && goal.step.trim()) || goalStateLabel(goal));

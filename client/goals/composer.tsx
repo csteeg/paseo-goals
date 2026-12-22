@@ -10,6 +10,7 @@ import {
 } from "@getpaseo/plugin/client";
 import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef } from "react";
+import { storySession } from "../../shared/goals/story-session.ts";
 import { personalSession } from "../../shared/goals/routing.ts";
 import { preferences } from "../../shared/settings.ts";
 
@@ -18,11 +19,14 @@ import { useGoals } from "./use-goals.ts";
 import { goalQuestion } from "../../shared/goals/display.ts";
 import { forAgent, pill } from "./view.ts";
 
-const eligible = {
+const eligible = (linked: boolean) => ({
   where: (agent: PluginAgentSnapshot) =>
-    !agent.background && !agent.parentAgentId && agent.status !== "closed" && personalSession(agent.labels, agent.metadata),
+    !agent.background &&
+    !agent.parentAgentId &&
+    agent.status !== "closed" &&
+    (personalSession(agent.labels, agent.metadata) || (linked && storySession(agent.labels, agent.metadata))),
   groupBy: (agent: PluginAgentSnapshot) => agent.workspaceId,
-};
+});
 
 function Content(props: PluginButtonContentProps) {
   if (props.context !== "agent") return null;
@@ -46,7 +50,8 @@ function Content(props: PluginButtonContentProps) {
 /** Bind only to a mounted chat composer. Drafts have no agent identity yet. */
 function Binding({ host, client }: PluginComposerItemProps & { client: PluginClientContext }) {
   const composer = useComposer();
-  const groups = useAgents(eligible);
+  const settings = useSettings(preferences);
+  const groups = useAgents(eligible(settings.status === "ready" && settings.values.c4));
   const goals = useGoals(host.id);
   const registration = useRef<PluginButtonRegistration | null>(null);
   const known = useRef<string | null>(null);

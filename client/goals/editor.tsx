@@ -14,7 +14,8 @@ export function GoalEditor({
   changed,
   cancel,
   native,
-}: { changed: boolean; before?: GoalScope; cancel: () => void; native: boolean } & Controls) {
+  linked,
+}: { linked: boolean; changed: boolean; before?: GoalScope; cancel: () => void; native: boolean } & Controls) {
   const [scope, setScope] = useState(before ?? initial);
   const [reason, setReason] = useState("");
   const change = (patch: Partial<GoalScope>) => setScope({ ...scope, ...patch });
@@ -81,6 +82,7 @@ export function GoalEditor({
         <Action c={c} label="Criterium toevoegen" onPress={() => change({ criteria: [...scope.criteria, ""] })} />
       )}
 
+      {linked && check("checkPr", "Alle controles van de gekoppelde PR moeten slagen")}
       {check("requiresCode", "Bewijs koppelen aan schone Git-commit")}
       <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>Zet de koppeling alleen uit voor resultaten zonder codewijzigingen.</Text>
       {before && (

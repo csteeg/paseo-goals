@@ -8,6 +8,7 @@ export class GoalRepository {
   private readonly store: Store;
   private readonly entries = new Map<string, SavedGoal>();
   private damaged = false;
+  private ordered?: readonly SavedGoal[];
   get incomplete() {
     return this.damaged;
   }
@@ -27,7 +28,7 @@ export class GoalRepository {
   }
   private async loadAll() {
     // A standby process must not retain an old snapshot if it wins the lock later.
-    requireGoal(await this.owned(), "Een andere installatie beheert dit profiel.");
+    requireGoal(await this.owned(), "Another installation manages this profile.");
     const files = await readdir(this.store.folder).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return [];
       throw error;
@@ -41,19 +42,22 @@ export class GoalRepository {
       else found.push(goal);
     }
     for (const g of found) this.entries.set(g.id, g);
+    this.ordered = undefined;
   }
   all() {
-    return Array.from(this.entries.values()).toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return (this.ordered ??= Array.from(this.entries.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
   }
   async save(g: SavedGoal) {
     const copy = savedGoal.parse(g);
     await this.store.write(copy.id + ".json", copy);
     this.entries.set(copy.id, copy);
+    this.ordered = undefined;
   }
   async remove(id: string) {
     requireGoal(this.entries.has(id));
     await removeFileIn(this.store.folder, id + ".json");
     this.entries.delete(id);
+    this.ordered = undefined;
   }
   run<T>(id: string, task: () => Promise<T>) {
     const previous = this.queues.get(id) ?? Promise.resolve();

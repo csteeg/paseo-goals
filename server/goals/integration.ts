@@ -41,7 +41,7 @@ function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string) {
           action.kind === "read"
             ? await goals.read(paseo, agentId, undefined, { nonce, mode })
             : await goals.change(paseo, { agentId, id, revision, requestId: requestId ?? crypto.randomUUID(), action }, { nonce, mode });
-        requireGoal(reply.mode === mode, "Heropen de sessie na een wijziging van de modus.");
+        requireGoal(reply.mode === mode, "Reopen the session after changing the mode.");
         const g = reply.goal;
         const result = {
           mode: reply.mode,
@@ -88,32 +88,69 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
   let host: Paseo | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let workChanged = false;
+  let refreshing = false,
+    queued = false;
   function refresh(stories: boolean) {
     if (!host || closed) return;
     workChanged ||= stories;
+    if (refreshing) {
+      queued = true;
+      return;
+    }
     if (refreshTimer) return;
     refreshTimer = setTimeout(() => {
       refreshTimer = undefined;
       const check = workChanged;
       workChanged = false;
-      if (host && !closed) void goals.updateSources(host, check).catch(() => {});
-    }, 1500);
+      if (!host || closed) return;
+      refreshing = true;
+      void goals
+        .updateSources(host, check)
+        .catch(() => {})
+        .finally(() => {
+          refreshing = false;
+          if (queued) {
+            queued = false;
+            refresh(workChanged);
+          }
+        });
+    }, 150);
     refreshTimer.unref?.();
   }
   server.handle(goalRead, ({ agentId, id }, { paseo }) => rpc(() => goals.read(paseo, agentId, id)));
   server.handle(goalChange, (input, { paseo }) => rpc(() => goals.change(paseo, input)));
+  // The sidebar, board and composers subscribe independently. Build one snapshot per update.
+  async function snapshot() {
+    const settings = await deps.settings();
+    if (settings.goalMode !== "off") await goals.init();
+    return { goals: settings.goalMode === "off" ? [] : goals.summaries(), c4Available };
+  }
+  let feed: ReturnType<typeof snapshot> | undefined;
+  goals.listen(() => {
+    feed = undefined;
+  });
   server.handle(goalsWatch, (_input, { push, signal, paseo }) => {
     host = paseo;
-    let chain = Promise.resolve();
-    const update = () => {
-      chain = chain
-        .then(async () => {
-          if (signal.aborted || closed) return;
-          const settings = await deps.settings();
-          if (settings.goalMode !== "off") await goals.init();
-          if (!signal.aborted && !closed) await push({ goals: settings.goalMode === "off" ? [] : goals.summaries(), c4Available });
-        })
-        .catch(() => {});
+    let busy = false,
+      pending = false;
+    const update = async () => {
+      if (busy) {
+        pending = true;
+        return;
+      }
+      busy = true;
+      try {
+        do {
+          pending = false;
+          const current = (feed ??= snapshot());
+          const event = await current;
+          if (!closed && !signal.aborted && current === feed) await push(event);
+        } while (pending && !signal.aborted && !closed);
+      } catch {
+        feed = undefined;
+      } finally {
+        busy = false;
+      }
     };
     if (signal.aborted) return;
     const unsubscribe = goals.listen(update);
@@ -164,7 +201,7 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
         .then(async (settings) => {
           if (closed || settings.goalMode === "off" || settings.goalMode === "monitor") return;
           await goals.init();
-          if (!closed && goals.summaries().some((g) => g.agentId === id)) await goals.afterTurn(p, id, success);
+          if (!closed && goals.hasAgent(id)) await goals.afterTurn(p, id, success);
         })
         .catch(() => {});
     }, 400);

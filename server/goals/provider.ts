@@ -19,9 +19,9 @@ export type NativeSnapshot = {
 export type NativeCommand = { kind: "create" | "revise"; objective: string } | { kind: "pause" | "resume" | "clear" };
 
 const absent = { id: null, objective: null, seconds: null };
-const unavailable = "De plugin kan de native Goal niet betrouwbaar uitlezen.";
-const changed = "De sessie of de Goal is gewijzigd. Ververs de status.";
-const uncertain = "Verzending niet bevestigd. Controleer de native Goal voor je verdergaat.";
+const unavailable = "Could not reliably read the native goal.";
+const changed = "The session or goal changed. Refresh its status.";
+const uncertain = "Delivery was not confirmed. Check the native goal before continuing.";
 const unknown = (base: NativeSnapshot, reason: string): NativeSnapshot => ({ ...base, ...absent, state: "unknown", reason });
 
 async function bounded<T>(pending: Promise<T>) {
@@ -113,7 +113,7 @@ function objectiveText(value: string) {
     text.includes("\0") ||
     /^(clear|off|reset|stop|none|cancel|pause|resume)$/i.test(text)
   )
-    throw new Error("Kies een duidelijke doelomschrijving van maximaal 4000 tekens.");
+    throw new Error("Enter a clear objective of up to 4,000 characters.");
   return text;
 }
 
@@ -162,7 +162,7 @@ export async function changeNative(
   } catch {
     throw new Error(unavailable);
   }
-  if (!advertised) throw new Error("De provider meldt geen bruikbaar /goal-commando.");
+  if (!advertised) throw new Error("The provider does not advertise a usable /goal command.");
   const current = await readNative(paseo, agentId);
   if (
     !sameSession(expected, current) ||
@@ -171,7 +171,7 @@ export async function changeNative(
     current.state !== expected.state
   )
     throw new Error(changed);
-  if (queued || current.busy) throw new Error("De agent of wachtrij is bezig. Wacht tot de agent vrij is.");
+  if (queued || current.busy) throw new Error("The agent or queue is busy. Wait until the agent is idle.");
   if (!(await canWrite())) throw new Error(changed);
   try {
     await bounded(ref.send("/goal " + arg, { activeTurnBehavior: "steer" }));

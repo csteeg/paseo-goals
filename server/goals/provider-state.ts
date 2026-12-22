@@ -17,7 +17,7 @@ const codexRow = z.object({
 type State = "active" | "paused" | "blocked" | "complete" | "limited";
 export type ObservedGoal = { id: string; objective: string; state: State; seconds: number | null };
 const missing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === "ENOENT";
-const invalid = () => new Error("Onbekend formaat van de Goal-opslag.");
+const invalid = () => new Error("Unrecognized goal storage format.");
 
 function folder(value: string | undefined, fallback: string) {
   if (value === undefined) return fallback;

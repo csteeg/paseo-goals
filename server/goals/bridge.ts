@@ -1,6 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { z } from "zod";
-import { fromGoals, linkedPrs, linkedSummary, storySnapshot } from "../../shared/goals/link.ts";
+import { fromGoals, linkedPrs, linkedSummary, storySnapshot, prDelta } from "../../shared/goals/link.ts";
 import { sameStory } from "../../shared/goals/model.ts";
 import { prGoalsWatch, type PrGoal } from "../../shared/goals/pr.ts";
 import { query, maintain } from "./channel.ts";
@@ -43,6 +43,10 @@ export function linkC4(
   refresh: (story: boolean) => void,
   setAvailable: (available: boolean) => void,
 ) {
+  let version = crypto.randomUUID();
+  let since = "",
+    checks = "",
+    plans = "";
   let epoch = "",
     state: { goals: PrGoal[]; problem: string | null } = { goals: [], problem: null };
   const listeners = new Set<() => void>();
@@ -59,39 +63,64 @@ export function linkC4(
     signal.addEventListener("abort", () => listeners.delete(update), { once: true });
     update();
   });
-  const stop = maintain(
+  const channel = maintain(
     "goals",
     enabled,
     async (raw) => {
       const input = fromGoals.parse(raw);
       await goals.init();
-      if (input.kind === "summary") return linkedSummary.parse(goals.summaries().filter((g) => g.story));
+      if (input.kind === "summary") {
+        if (input.since === version) return { version, goals: null };
+        const rows = linkedSummary.parse(goals.summaries().filter((g) => g.story));
+        return input.since === undefined ? rows : { version, goals: rows };
+      }
       return goals.planOwner(input.story.id, input.agent, input.story);
     },
     async () => {
       try {
-        const next = linkedPrs.parse(await query("c4", { kind: "prs" }));
+        const result = await query("c4", { kind: "prs", since });
+        const next = typeof result === "object" && result && "version" in result ? prDelta.parse(result) : null;
+        const legacy = next ? null : linkedPrs.parse(result);
         if (!(await enabled())) return;
-        if (epoch !== next.epoch) {
-          epoch = next.epoch;
+        const current = next?.epoch ?? legacy!.epoch;
+        if (epoch !== current) {
+          epoch = current;
           setAvailable(true);
           refresh(true);
+        } else if (next && checks !== next.checks) refresh(false);
+        if (next && plans && plans !== next.plans) {
+          // A missed or batched event may cover multiple plans. In that case reload active plans once.
+          await goals.updatePlans(next.lastPlan?.previous === plans ? next.lastPlan.id : undefined);
         }
-        publish({ goals: next.goals, problem: next.problem });
+        checks = next?.checks ?? "";
+        plans = next?.plans ?? "";
+        since = next?.version ?? "";
+        const data = next?.data ?? legacy;
+        if (data) publish({ goals: data.goals, problem: data.problem });
+        if (legacy) return "legacy" as const;
       } catch {
         if (epoch) {
-          epoch = "";
+          epoch = since = checks = plans = "";
           setAvailable(false);
           refresh(true);
-          publish({ goals: [], problem: "Verbinding met C4 verbroken. Paseo Goals probeert opnieuw te verbinden." });
+          publish({ goals: [], problem: "C4 disconnected. Paseo Goals will try to reconnect." });
         }
       }
     },
   );
+  const unsubscribe = goals.listen((story) => {
+    if (!story) return;
+    version = crypto.randomUUID();
+    channel.signal();
+  });
   return {
-    stop,
+    stop() {
+      unsubscribe();
+      channel.stop();
+    },
     reset() {
-      epoch = "";
+      epoch = since = checks = plans = "";
+      channel.wake();
       setAvailable(false);
       publish({ goals: [], problem: null });
     },

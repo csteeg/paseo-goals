@@ -241,7 +241,7 @@ test("G11/12: ambiguous id and mismatched metadata refuse a target, first owner 
   const first = await f.apply(start);
   await new Promise((resolve) => setTimeout(resolve, 5));
   await f.goals.change(f.p, { agentId: "b", requestId: "other", revision: 0, action: start });
-  await f.apply({ kind: "step", step: "Bezig", question: null });
+  await f.apply({ kind: "step", step: "In progress", question: null });
   assert.equal(f.goals.planOwner(7, "b", first.story), false);
   assert.equal(f.goals.planOwner(7, "a", first.story), true);
   const restored = new Goals(f.deps);
@@ -473,4 +473,28 @@ test("Native completion triggers exactly one independent check. Restart and late
   const restored = new Goals(f.deps);
   await restored.afterTurn(f.p, "a", true);
   assert.equal(launches, 1);
+});
+
+test("Plan and CI notifications skip unrelated goals, Git, provider and acceptance-criteria reads", async (t) => {
+  const f = await fixture(t, "local");
+  f.agent.labels["c4-target"] = "AB#7";
+  await f.apply(start);
+  const prepared: number[] = [];
+  f.deps.sources!.prepare = async (id) => {
+    prepared.push(id);
+    return true;
+  };
+  f.deps.sources!.plan = () => ({ agentId: "a", ticker: "Running unit tests", tickets: [] });
+  const read = t.mock.fn(f.deps.read!);
+  f.deps.read = read;
+  const checkout = t.mock.fn(f.deps.checkout!);
+  f.deps.checkout = checkout;
+  const story = t.mock.method(f.deps.sources!, "story");
+  await f.goals.updatePlans(23);
+  await f.goals.updateSources(f.p, false);
+  assert.deepEqual(prepared, []);
+  await f.goals.updatePlans(7);
+  assert.deepEqual(prepared, [7]);
+  assert.equal(f.goals.summaries()[0]?.step, "Running unit tests");
+  for (const probe of [read, checkout, story]) assert.equal(probe.mock.callCount(), 0);
 });

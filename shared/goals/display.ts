@@ -1,22 +1,22 @@
 import type { GoalSummary } from "./model.ts";
 
 const labels: Record<GoalSummary["state"], string> = {
-  draft: "Voorstel",
-  active: "Actief",
-  pending: "Wijziging wacht",
-  paused: "Gepauzeerd",
-  limited: "Limiet bereikt",
-  blocked: "Geblokkeerd",
-  review: "Controle nodig",
+  draft: "Proposed",
+  active: "Active",
+  pending: "Change pending",
+  paused: "Paused",
+  limited: "Limit reached",
+  blocked: "Blocked",
+  review: "Needs review",
   conflict: "Conflict",
-  completed: "Afgerond zonder controle",
-  verified: "Geverifieerd",
-  stopped: "Gestopt",
+  completed: "Completed without verification",
+  verified: "Verified",
+  stopped: "Stopped",
 };
 
-export const goalStateLabel = (goal: GoalSummary) => (goal.stale ? "Verouderd" : labels[goal.state]);
+export const goalStateLabel = (goal: GoalSummary) => (goal.stale ? "Out of date" : labels[goal.state]);
 export const goalCountLabel = (goal: GoalSummary) =>
-  goal.total > 0 ? `${goal.confirmed}/${goal.total} bevestigd` : "Geen verplichte criteria";
+  goal.total > 0 ? `${goal.confirmed}/${goal.total} confirmed` : "No required criteria";
 
 /** Only an actionable request, never a quota or old prompt, asks the developer for input. */
 export const goalQuestion = (goal: GoalSummary) =>

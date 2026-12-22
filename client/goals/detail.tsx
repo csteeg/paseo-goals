@@ -15,12 +15,12 @@ import { useGoals } from "./use-goals.ts";
 import { criteriaDiff, forAgent, goalControls, released, scopeDiff, terminal } from "./view.ts";
 import { modes } from "./settings.tsx";
 
-const date = (at: string) => new Date(at).toLocaleString("nl-NL");
+const date = (at: string) => new Date(at).toLocaleString("en-GB");
 const duration = (seconds: number) => (seconds < 60 ? Math.floor(seconds) + " s" : Math.floor(seconds / 60) + " min");
-const status = { open: "Open", reported: "Door agent gemeld", confirmed: "Bevestigd", failed: "Mislukt", stale: "Opnieuw controleren" };
-const origin = { story: "Story", user: "Opdracht", ci: "CI" };
-const actor = { user: "Gebruiker", agent: "Agent", provider: "Provider" };
-const planStatus: Record<string, string> = { todo: "Te doen", doing: "Bezig", done: "Klaar", blocked: "Geblokkeerd" };
+const status = { open: "Open", reported: "Reported by agent", confirmed: "Confirmed", failed: "Failed", stale: "Recheck" };
+const origin = { story: "Story", user: "Request", ci: "CI" };
+const actor = { user: "User", agent: "Agent", provider: "Provider" };
+const planStatus: Record<string, string> = { todo: "To do", doing: "In progress", done: "Done", blocked: "Blocked" };
 
 function Evidence({
   c,
@@ -69,22 +69,16 @@ function Evidence({
         criterion.source !== "ci" &&
         (edit ? (
           <View style={{ gap: 8 }}>
-            <Field c={c} label="Wat heb je gecontroleerd?" value={note} set={setNote} multi max={600} />
+            <Field c={c} label="What did you check?" value={note} set={setNote} multi max={600} />
             <View style={row}>
-              <Action
-                c={c}
-                label="Bevestigen"
-                primary
-                disabled={busy || !canConfirm || !note.trim()}
-                onPress={() => void send("confirm")}
-              />
-              <Action c={c} label="Afkeuren" danger disabled={busy || !note.trim()} onPress={() => void send("reject")} />
-              <Action c={c} label="Annuleren" disabled={busy} onPress={() => setEdit(false)} />
+              <Action c={c} label="Confirm" primary disabled={busy || !canConfirm || !note.trim()} onPress={() => void send("confirm")} />
+              <Action c={c} label="Reject" danger disabled={busy || !note.trim()} onPress={() => void send("reject")} />
+              <Action c={c} label="Cancel" disabled={busy} onPress={() => setEdit(false)} />
             </View>
           </View>
         ) : (
           <View style={row}>
-            <Action c={c} label="Beoordelen" disabled={busy} onPress={() => setEdit(true)} />
+            <Action c={c} label="Review" disabled={busy} onPress={() => setEdit(true)} />
           </View>
         ))}
     </View>
@@ -98,25 +92,25 @@ function ScopeChanges({ goal, c, busy, submit, writable }: { goal: Detail; writa
     <View style={{ borderRadius: 8, borderWidth: 1, borderColor: c.statusWarning, padding: 12, gap: 8 }}>
       {goal.incoming && (
         <>
-          <Text style={{ color: c.statusWarning, fontWeight: "600" }}>Story gewijzigd</Text>
+          <Text style={{ color: c.statusWarning, fontWeight: "600" }}>Story updated</Text>
           <Text selectable style={{ color: c.foreground }}>
-            {criteriaDiff(story, goal.incoming).join("\n") || "De volgorde van de criteria is gewijzigd."}
+            {criteriaDiff(story, goal.incoming).join("\n") || "The order of the criteria has changed."}
           </Text>
           {writable && (
-            <Action c={c} label="Nieuwe storycriteria overnemen" disabled={busy} onPress={() => void submit({ kind: "acceptSource" })} />
+            <Action c={c} label="Use updated story criteria" disabled={busy} onPress={() => void submit({ kind: "acceptSource" })} />
           )}
         </>
       )}
       {goal.pendingScope && (
         <>
-          <Text style={{ color: c.statusWarning, fontWeight: "600" }}>Voorstel van de agent</Text>
+          <Text style={{ color: c.statusWarning, fontWeight: "600" }}>Agent proposal</Text>
           <Text selectable style={{ color: c.foreground }}>
-            {scopeDiff(goal.scope, goal.pendingScope).join("\n") || "De volgorde van de criteria is gewijzigd."}
+            {scopeDiff(goal.scope, goal.pendingScope).join("\n") || "The order of the criteria has changed."}
           </Text>
           {writable && (
             <View style={row}>
-              <Action c={c} label="Wijziging accepteren" disabled={busy} onPress={() => void submit({ kind: "acceptRevision" })} />
-              <Action c={c} label="Afwijzen" disabled={busy} onPress={() => void submit({ kind: "dismissRevision" })} />
+              <Action c={c} label="Accept changes" disabled={busy} onPress={() => void submit({ kind: "acceptRevision" })} />
+              <Action c={c} label="Decline" disabled={busy} onPress={() => void submit({ kind: "dismissRevision" })} />
             </View>
           )}
         </>
@@ -153,8 +147,8 @@ function RecordView({
     <>
       <View style={{ gap: 5 }}>
         <Text style={muted}>
-          {goal.story ? "AB#" + goal.story.id : "Persoonlijk"} · {goal.provider}
-          {!goal.native && " · Alleen bijhouden"}
+          {goal.story ? "AB#" + goal.story.id : "Personal"} · {goal.provider}
+          {!goal.native && " · Tracking only"}
           {goal.seconds != null && " · " + duration(goal.seconds)}
         </Text>
         <Text accessibilityRole="header" selectable style={{ ...heading, fontSize: 18 }}>
@@ -164,12 +158,12 @@ function RecordView({
           {goalStateLabel(goal)} · {goalCountLabel(goal)}
         </Text>
         <Text style={muted}>
-          {goal.stale ? "Laatste bekende stand" : "Bijgewerkt"} · {date(goal.updatedAt)}
+          {goal.stale ? "Last known status" : "Updated"} · {date(goal.updatedAt)}
         </Text>
       </View>
       {question && (
         <Text selectable style={{ ...heading, color: c.statusWarning }}>
-          Wacht op jou · {question}
+          Waiting for you · {question}
         </Text>
       )}
       {!!goal.step && !final && <Text style={{ color: c.foregroundMuted }}>{goal.step}</Text>}
@@ -179,19 +173,19 @@ function RecordView({
       </Text>
       {!!goal.scope.constraints && (
         <Text selectable style={{ color: c.foreground }}>
-          <Text style={heading}>Randvoorwaarden{"\n"}</Text>
+          <Text style={heading}>Constraints{"\n"}</Text>
           {goal.scope.constraints}
         </Text>
       )}
       <View style={{ gap: 6, borderColor: c.border, borderWidth: 1, borderRadius: 10, padding: 12 }}>
         <Text style={{ color: c.foreground, fontWeight: "600" }}>
-          Verificatie · {goal.verification}
-          {goal.repairs > 0 ? " · " + goal.repairs + " herstelrondes" : ""}
+          Verification · {goal.verification}
+          {goal.repairs > 0 ? " · Repair attempts: " + goal.repairs : ""}
         </Text>
         {goal.audit && (
           <>
             <Text style={{ color: goal.audit.state === "passed" ? c.statusSuccess : c.statusWarning }}>
-              {goal.audit.state === "obsolete" ? "Verouderde controle. Controleer opnieuw." : goal.audit.message}
+              {goal.audit.state === "obsolete" ? "This check is out of date. Run it again." : goal.audit.message}
             </Text>
             {goal.audit.reviewer && (
               <Text selectable style={muted}>
@@ -201,7 +195,7 @@ function RecordView({
             {goal.audit.items.map((v) => (
               <View key={v.criterionId} style={{ gap: 2 }}>
                 <Text style={{ color: v.result === "pass" ? c.statusSuccess : c.statusWarning }}>
-                  {v.result === "pass" ? "Voldaan" : v.result === "fail" ? "Afgekeurd" : "Onvoldoende bewijs"} ·{" "}
+                  {v.result === "pass" ? "Passed" : v.result === "fail" ? "Failed" : "Insufficient evidence"} ·{" "}
                   {goal.criteria.find((x) => x.id === v.criterionId)?.text}
                 </Text>
                 <Text selectable style={{ color: c.foreground }}>
@@ -215,28 +209,27 @@ function RecordView({
               writable &&
               goal.state === "review" &&
               canConfirm &&
-              command("Goedkeuren en afronden", { kind: "approveVerification" }, true)}
+              command("Approve and finish", { kind: "approveVerification" }, true)}
           </>
         )}
       </View>
       <ScopeChanges goal={goal} writable={writable && !final} c={c} busy={busy} submit={submit} />
       {writable && goal.native && goal.provider === "claude" && !final && (
-        <Text style={muted}>Bij pauzeren stopt de huidige Claude-run. Hervatten start hetzelfde doel opnieuw.</Text>
+        <Text style={muted}>Pausing stops the current Claude run. Resuming starts the same goal again.</Text>
       )}
       <View style={row}>
-        {actions.start && !goal.pendingScope && !goal.incoming && command("Voorstel starten", { kind: "start" }, true)}
-        {actions.pause && command("Pauzeren", { kind: "pause" })}
-        {actions.resume && !goal.pendingScope && !goal.incoming && command("Hervatten", { kind: "resume" }, true)}
-        {canEdit && <Action c={c} label="Bijsturen" disabled={busy} onPress={edit} />}
+        {actions.start && !goal.pendingScope && !goal.incoming && command("Start proposed goal", { kind: "start" }, true)}
+        {actions.pause && command("Pause", { kind: "pause" })}
+        {actions.resume && !goal.pendingScope && !goal.incoming && command("Resume", { kind: "resume" }, true)}
+        {canEdit && <Action c={c} label="Revise" disabled={busy} onPress={edit} />}
         {actions.verify &&
           goal.audit?.state !== "running" &&
           goal.audit?.state !== "passed" &&
-          command(
-            goal.state === "review" && ["independent", "strict"].includes(goal.verification) ? "Onafhankelijk controleren" : "Controleren",
-            { kind: "verify" },
-          )}
-        {writable && !goal.native && goal.state === "active" && !goal.question && command("Uitvoering afronden", { kind: "finish" })}
-        {data.writable && final && newGoal && <Action c={c} label="Nieuwe Goal" disabled={busy} onPress={newGoal} />}
+          command(goal.state === "review" && ["independent", "strict"].includes(goal.verification) ? "Verify independently" : "Verify", {
+            kind: "verify",
+          })}
+        {writable && !goal.native && goal.state === "active" && !goal.question && command("Finish work", { kind: "finish" })}
+        {data.writable && final && newGoal && <Action c={c} label="New goal" disabled={busy} onPress={newGoal} />}
         {actions.remove && !confirm && (
           <Action
             c={c}
@@ -253,7 +246,7 @@ function RecordView({
           <View style={row}>
             <Action
               c={c}
-              label="Bevestigen"
+              label="Confirm"
               danger
               disabled={busy}
               onPress={() =>
@@ -262,7 +255,7 @@ function RecordView({
                 })
               }
             />
-            <Action c={c} label="Annuleren" disabled={busy} onPress={() => setConfirm(null)} />
+            <Action c={c} label="Cancel" disabled={busy} onPress={() => setConfirm(null)} />
           </View>
         </View>
       )}
@@ -276,7 +269,7 @@ function RecordView({
           ))}
         </View>
       )}
-      <Text style={heading}>Acceptatiecriteria</Text>
+      <Text style={heading}>Acceptance criteria</Text>
       {!!goal.head && (
         <Text selectable style={muted}>
           Commit {goal.head}
@@ -288,11 +281,9 @@ function RecordView({
         </Text>
       )}
       {goal.scope.requiresCode !== false && !goal.head && !final && goal.state !== "draft" && goal.id !== "observed" && (
-        <Text style={{ color: c.statusWarning }}>Voor bevestiging is een schone Git-commit nodig. Kies daarna Controleren.</Text>
+        <Text style={{ color: c.statusWarning }}>Commit your changes and make sure the working tree is clean. Then select Verify.</Text>
       )}
-      {!goal.criteria.length && (
-        <Text style={muted}>Er zijn nog geen criteria. Zonder criteria kan Paseo Goals deze Goal niet verifiëren.</Text>
-      )}
+      {!goal.criteria.length && <Text style={muted}>Add at least one criterion so Paseo Goals can verify this goal.</Text>}
       {goal.criteria.map((item) => (
         <Evidence
           key={item.id + "-" + item.at + "-" + goal.head}
@@ -304,10 +295,10 @@ function RecordView({
           writable={canEdit && goal.state !== "draft"}
         />
       ))}
-      <Action c={c} label={history ? "Historie verbergen" : "Opdracht en historie bekijken"} onPress={() => setHistory(!history)} />
+      <Action c={c} label={history ? "Hide history" : "Show request and history"} onPress={() => setHistory(!history)} />
       {history && (
         <View style={{ gap: 8 }}>
-          <Text style={heading}>Oorspronkelijke opdracht</Text>
+          <Text style={heading}>Original request</Text>
           <Text selectable style={{ color: c.foreground }}>
             {goal.original}
           </Text>
@@ -316,7 +307,7 @@ function RecordView({
             return (
               <View key={version.revision} style={{ gap: 4, borderTopWidth: 1, borderColor: c.border, paddingVertical: 8 }}>
                 <Text style={muted}>
-                  Versie {version.revision} · {actor[version.actor]} · {date(version.at)}
+                  Version {version.revision} · {actor[version.actor]} · {date(version.at)}
                 </Text>
                 <Text selectable style={heading}>
                   {version.reason}
@@ -343,7 +334,7 @@ type ViewProps = { c: Palette; hostId: string; close: () => void; openAgent?: Pl
 
 export function GoalDetail({ goalId, ...props }: ViewProps & { goalId: string }) {
   const goal = useGoals(props.hostId).find((g) => g.id === goalId);
-  if (!goal) return <Text style={{ color: props.c.foregroundMuted }}>Deze Goal is nog niet beschikbaar op deze host.</Text>;
+  if (!goal) return <Text style={{ color: props.c.foregroundMuted }}>This goal is not available on this host yet.</Text>;
   return <GoalPanel {...props} agentId={goal.agentId} id={goalId} />;
 }
 
@@ -373,12 +364,12 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProp
   useEffect(() => {
     if (mode !== "off" && !busy && live && (!goal || live.id !== goal.id || live.revision > goal.revision)) void refresh();
   }, [live?.revision, live?.id, mode, busy, refresh, goal?.id, goal?.revision]);
-  if (mode === "off") return <Text style={{ color: c.foregroundMuted }}>Goals staat uit voor deze host.</Text>;
+  if (mode === "off") return <Text style={{ color: c.foregroundMuted }}>Goals is off on this host.</Text>;
   if (!data)
     return details.isError ? (
-      <Action c={c} label="Laden mislukt · Opnieuw" onPress={() => void refresh()} />
+      <Action c={c} label="Could not load goal · Retry" onPress={() => void refresh()} />
     ) : (
-      <Text style={{ color: c.foregroundMuted }}>Goal laden…</Text>
+      <Text style={{ color: c.foregroundMuted }}>Loading goal…</Text>
     );
   const submit = async (action: GoalAction) => {
     if (locked.current) return false;
@@ -400,7 +391,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProp
       else cache.setQueryData(key, result);
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "De wijziging is niet bevestigd. Lees de Goal opnieuw.");
+      setError(err instanceof Error ? err.message : "Change not confirmed. Refresh the goal.");
       await refresh();
       return false;
     } finally {
@@ -419,12 +410,12 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProp
     <View style={{ gap: 12 }}>
       {openAgent && (
         <View style={row}>
-          <Action c={c} label="Naar sessie" onPress={() => openAgent({ agentId, serverId: hostId })} />
+          <Action c={c} label="Open session" onPress={() => openAgent({ agentId, serverId: hostId })} />
         </View>
       )}
       {details.isError && !error && (
         <Text accessibilityRole="alert" selectable style={{ color: c.statusDanger }}>
-          Deze gegevens zijn mogelijk verouderd. Ververs de Goal.
+          These details may be out of date. Refresh the goal.
         </Text>
       )}
       {!!data.message && (
@@ -433,9 +424,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProp
         </Text>
       )}
       {form && scopeChanged && (
-        <Text style={{ color: c.statusWarning }}>
-          Deze Goal is ondertussen gewijzigd. Kopieer je aanpassingen en open het formulier opnieuw.
-        </Text>
+        <Text style={{ color: c.statusWarning }}>This goal changed while you were editing. Copy your changes and reopen the form.</Text>
       )}
       {form ? (
         <GoalEditor
@@ -458,8 +447,8 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProp
         />
       ) : (
         <View style={{ gap: 8 }}>
-          <Text style={{ color: c.foreground }}>Deze sessie heeft nog geen Goal.</Text>
-          {newAllowed && <Action c={c} label="Nieuwe Goal" primary disabled={controls.busy} onPress={() => setEditor("new")} />}
+          <Text style={{ color: c.foreground }}>This session has no goal yet.</Text>
+          {newAllowed && <Action c={c} label="New goal" primary disabled={controls.busy} onPress={() => setEditor("new")} />}
         </View>
       )}
       {!!error && (
@@ -471,7 +460,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProp
         <View style={row}>
           <Action
             c={c}
-            label={details.isFetching ? "Verversen…" : "Verversen"}
+            label={details.isFetching ? "Refreshing…" : "Refresh"}
             disabled={busy || details.isFetching}
             onPress={() => void refresh()}
           />
@@ -480,9 +469,9 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProp
       {!form && !id && mode !== "monitor" && (
         <SettingsCard>
           <SettingsSelect<GoalMode | "host">
-            label="Modus voor deze sessie"
-            hint="Heropen de sessie na wijzigen om nieuwe instructies te laden. Een native doel kan actief blijven."
-            options={[{ value: "host", label: "Hostinstelling (" + mode + ")" }, ...modes]}
+            label="Mode for this session"
+            hint="Reopen the session to load the new instructions. A native goal may stay active."
+            options={[{ value: "host", label: "Host default (" + mode + ")" }, ...modes]}
             disabled={controls.busy}
             value={data.override ?? "host"}
             onValueChange={(value) => void submit({ kind: "mode", mode: value === "host" ? null : value })}

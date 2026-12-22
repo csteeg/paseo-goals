@@ -7,7 +7,7 @@ export function terminal(goal: GoalSummary) {
 
 export const filters = [
   { value: "open", label: "Open" },
-  { value: "all", label: "Alle" },
+  { value: "all", label: "All" },
 ] as const;
 export type Filter = (typeof filters)[number]["value"];
 
@@ -53,8 +53,8 @@ export function scopeDiff(before: GoalScope, after: GoalScope) {
     if (after[key]) changes.push("+ " + after[key]);
   }
   if ((before.requiresCode ?? true) !== (after.requiresCode ?? true))
-    changes.push(((after.requiresCode ?? true) ? "+ " : "− ") + "Bewijs koppelen aan schone Git-commit");
-  if (before.checkPr !== after.checkPr) changes.push((after.checkPr ? "+ " : "− ") + "Alle PR-checks groen");
+    changes.push(((after.requiresCode ?? true) ? "+ " : "− ") + "Tie evidence to a clean Git commit");
+  if (before.checkPr !== after.checkPr) changes.push((after.checkPr ? "+ " : "− ") + "All PR checks passing");
   return [...changes, ...criteriaDiff(before.criteria, after.criteria)];
 }
 
@@ -83,26 +83,26 @@ export function goalControls(goal: GoalSummary, writable: boolean, nativeAvailab
     remove: stop || (writable && final),
     deleteHistory: released(goal),
     removeLabel: clearNative
-      ? "Native Goal wissen"
+      ? "Clear native goal"
       : final
-        ? "Historie verwijderen"
+        ? "Delete history"
         : draft
-          ? "Voorstel negeren"
+          ? "Dismiss proposal"
           : conflict
-            ? "Lokaal loskoppelen"
-            : "Stoppen",
+            ? "Unlink locally"
+            : "Stop",
     warning: clearNative
-      ? "De geverifieerde Goal bij de provider wissen? De verificatie en lokale historie blijven bewaard."
+      ? "Clear the verified goal at the provider? Verification and local history will be preserved."
       : final
-        ? "Deze lokale Goal met alle versies en bewijs definitief verwijderen?"
+        ? "Permanently delete this local goal, all versions and all evidence?"
         : conflict
-          ? "De Goal lokaal loskoppelen? De agent kan bij de provider actief blijven."
+          ? "Unlink this goal locally? The agent may keep running at the provider."
           : draft
-            ? "Dit voorstel negeren?"
+            ? "Dismiss this proposal?"
             : pending
-              ? "De wachtende wijziging annuleren en de Goal stoppen? Paseo Goals kan alleen annuleren vóór verzending."
+              ? "Cancel the pending change and stop the goal? Paseo Goals can only cancel a change before it is sent."
               : goal.native
-                ? "Het actieve doel bij de provider wissen? De lokale historie blijft bewaard."
-                : "Het bijhouden stoppen? De agent kan blijven doorwerken.",
+                ? "Clear the active goal at the provider? Local history will be preserved."
+                : "Stop tracking this goal? The agent may keep working.",
   };
 }

@@ -24,10 +24,10 @@ const first: GoalSummary = {
 
 test("a live question takes precedence, a stale label never asks an old question", () => {
   assert.equal(pill(undefined), "Goal");
-  assert.equal(pill(first), "AB#8 · 2/3 bevestigd · Testen");
+  assert.equal(pill(first), "AB#8 · 2/3 confirmed · Testen");
   const waiting = { ...first, question: "🚀".repeat(60) };
   assert.equal(pill(waiting), "🚀".repeat(45) + "…");
-  assert.equal(pill({ ...waiting, stale: true }), "AB#8 · Verouderd");
+  assert.equal(pill({ ...waiting, stale: true }), "AB#8 · Out of date");
 });
 
 test("session and overview retain loose goals and prefer open goals to newer history", () => {
@@ -49,8 +49,8 @@ test("scope comparisons show removed requirements and distinguish duplicate crit
   assert.deepEqual(scopeDiff(scope, { ...scope, requiresCode: true }), []);
   assert.deepEqual(scopeDiff(scope, { ...scope, constraints: "", requiresCode: false, checkPr: false, criteria: [] }), [
     "− local",
-    "− Bewijs koppelen aan schone Git-commit",
-    "− Alle PR-checks groen",
+    "− Tie evidence to a clean Git commit",
+    "− All PR checks passing",
     "− x",
   ]);
 });
@@ -69,7 +69,7 @@ test("monitor cannot write and control actions respect native capability, state 
     assert.equal(stale.remove, true);
     assert.equal(stale.verify, state !== "conflict");
     assert.equal(stale.start, false);
-    if (state === "conflict") assert.match(stale.warning, /actief blijven/);
+    if (state === "conflict") assert.match(stale.warning, /may keep running/);
   }
   for (const state of ["limited", "paused", "blocked"] as const) {
     for (const provider of ["codex", "claude"]) {
@@ -83,7 +83,7 @@ test("a verified native goal must be cleared before deleting history or starting
   const actions = goalControls(goal, true, true);
   assert.equal(released(goal), false);
   assert.ok(actions.remove && !actions.deleteHistory);
-  assert.equal(actions.removeLabel, "Native Goal wissen");
+  assert.equal(actions.removeLabel, "Clear native goal");
   const local = { ...goal, native: false };
   assert.ok(released(local));
   assert.ok(goalControls(local, true, false).deleteHistory);

@@ -5,17 +5,17 @@ export const prTemplates = {
   readiness: {
     title: "PR Readiness",
     criteria: [
-      "Actuele, gepubliceerde PR",
-      "Review op huidige commit",
-      "Genoeg goedkeuringen",
-      "CI geslaagd",
-      "Geen conflict",
-      "Geen open discussies",
-      "Geen lopende of onbevestigde fix",
+      "Current, published PR",
+      "Review on the current commit",
+      "Enough approvals",
+      "CI passed",
+      "No conflicts",
+      "No unresolved discussions",
+      "No running or unconfirmed fix",
     ],
   },
-  review: { title: "Review", criteria: ["Review vastgelegd voor deze commit"] },
-  autofix: { title: "Autofix", criteria: ["Ronde afgerond", "Aanleiding opnieuw gecontroleerd"] },
+  review: { title: "Review", criteria: ["Review recorded for this commit"] },
+  autofix: { title: "Autofix", criteria: ["Round completed", "Trigger rechecked"] },
 } as const;
 
 export const prGoal = z.object({

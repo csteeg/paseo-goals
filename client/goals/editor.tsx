@@ -46,24 +46,24 @@ export function GoalEditor({
   return (
     <View style={{ gap: 10 }}>
       <Text accessibilityRole="header" style={{ color: c.foreground, fontSize: 16, fontWeight: "700" }}>
-        {before ? "Goal bijsturen" : "Nieuwe Goal"}
+        {before ? "Revise goal" : "New goal"}
       </Text>
-      <Field c={c} label="Titel" value={scope.title} set={(title) => change({ title })} max={160} />
-      <Field c={c} label="Gewenst resultaat" value={scope.objective} set={(objective) => change({ objective })} max={1800} multi />
+      <Field c={c} label="Title" value={scope.title} set={(title) => change({ title })} max={160} />
+      <Field c={c} label="Desired outcome" value={scope.objective} set={(objective) => change({ objective })} max={1800} multi />
       <Field
         c={c}
-        label="Randvoorwaarden (optioneel)"
+        label="Constraints (optional)"
         value={scope.constraints}
         set={(constraints) => change({ constraints })}
         max={800}
         multi
       />
-      <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>Voeg toetsbare criteria toe. Laat gevoelige gegevens weg.</Text>
+      <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>Add testable criteria. Leave out sensitive information.</Text>
       {scope.criteria.map((criterion, i) => (
         <View key={i} style={{ gap: 4 }}>
           <Field
             c={c}
-            label={"Criterium " + (i + 1)}
+            label={"Criterion " + (i + 1)}
             value={criterion}
             set={(text) => change({ criteria: scope.criteria.map((value, index) => (index === i ? text : value)) })}
             max={800}
@@ -72,22 +72,20 @@ export function GoalEditor({
           <View style={row}>
             <Action
               c={c}
-              label={"Criterium " + (i + 1) + " weglaten"}
+              label={"Remove criterion " + (i + 1)}
               onPress={() => change({ criteria: scope.criteria.filter((_, index) => index !== i) })}
             />
           </View>
         </View>
       ))}
-      {scope.criteria.length < 30 && (
-        <Action c={c} label="Criterium toevoegen" onPress={() => change({ criteria: [...scope.criteria, ""] })} />
-      )}
+      {scope.criteria.length < 30 && <Action c={c} label="Add criterion" onPress={() => change({ criteria: [...scope.criteria, ""] })} />}
 
-      {linked && check("checkPr", "Alle controles van de gekoppelde PR moeten slagen")}
-      {check("requiresCode", "Bewijs koppelen aan schone Git-commit")}
-      <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>Zet de koppeling alleen uit voor resultaten zonder codewijzigingen.</Text>
+      {linked && check("checkPr", "Require all checks on the linked PR to pass")}
+      {check("requiresCode", "Tie evidence to a clean Git commit")}
+      <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>Turn this off only for tasks that do not change code.</Text>
       {before && (
         <>
-          <Field c={c} label="Aanleiding voor de wijziging" value={reason} set={setReason} max={300} />
+          <Field c={c} label="Reason for the change" value={reason} set={setReason} max={300} />
           {!!diff.length && (
             <Text selectable style={{ color: c.foreground }}>
               {diff.join("\n")}
@@ -95,21 +93,21 @@ export function GoalEditor({
           )}
         </>
       )}
-      {!parsed.success && <Text style={{ color: c.foregroundMuted }}>Vul een titel, resultaat en alle toegevoegde criteria in.</Text>}
+      {!parsed.success && <Text style={{ color: c.foregroundMuted }}>Enter a title, an outcome and text for each criterion.</Text>}
       {!before && (
         <Text style={{ color: c.foregroundMuted }}>
-          {native ? "Starten kan de agent direct aan het werk zetten." : "Alleen bijhouden. Paseo Goals start geen uitvoeringslus."}
+          {native ? "Starting this goal may start the agent immediately." : "Tracking only. Paseo Goals will not start an execution loop."}
         </Text>
       )}
       <View style={row}>
         <Action
           c={c}
           primary
-          label={before ? "Wijzigingen opslaan" : native ? "Goal starten" : "Goal vastleggen"}
+          label={before ? "Save changes" : native ? "Start goal" : "Track goal"}
           onPress={() => void save()}
           disabled={changed || busy || !parsed.success || (!!before && (!reason.trim() || !diff.length))}
         />
-        <Action c={c} label="Annuleren" onPress={cancel} disabled={busy} />
+        <Action c={c} label="Cancel" onPress={cancel} disabled={busy} />
       </View>
     </View>
   );

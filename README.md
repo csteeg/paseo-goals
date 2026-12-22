@@ -1,6 +1,6 @@
 # Paseo Goals
 
-A standalone Paseo plugin for keeping an agent's objective, constraints and acceptance criteria visible in ordinary chats. The interface is currently in Dutch. No project tracker or company account is required.
+A standalone Paseo plugin for keeping an agent's objective, constraints and acceptance criteria visible in ordinary chats. No project tracker or company account is required.
 
 ## Try it
 
@@ -13,15 +13,21 @@ paseo plugin install git:csteeg/paseo-goals
 1. **Smart** is the default for new hosts. Paseo Goals assumes it manages ordinary chats. You can change the mode under **Settings → Paseo Goals**. Existing mode and verification choices are preserved.
 2. Open a fresh interactive chat. Choose **Goal** near the message box to enter a goal, or ask the agent to track a task in Smart mode. For example, ask it to compare two approaches, list assumptions and recommend one without editing any files.
 3. For a non-code result, turn off the clean-commit requirement. For code, confirm evidence on the commit you actually checked. A changed commit or a dirty worktree requires rechecking.
-4. Open **Goals** in the sidebar. Select an entry to review evidence, see changes, pause, resume or return to its agent. The **Aandacht nodig** filter highlights questions, conflicts and pending checks.
+4. Open **Goals** in the sidebar. Select an entry to review evidence, see changes, pause, resume or return to its agent. The **Needs attention** filter highlights questions, conflicts and pending checks.
 
 ## Behavior
 
-- **Uit** disables this plugin's controls. An existing native goal can keep running. Pause it before switching off.
+- **Off** disables this plugin's controls. An existing native goal can keep running. Pause it before switching off.
 - **Monitor** reads status. **Manual** allows an explicit proposal. **Suggest** lets the agent propose substantial tasks. Start proposals yourself.
 - **Smart** lets the current model choose clear, iterative tasks. **Always** includes short execution requests. Both modes instruct the agent to leave questions and brainstorming alone. Classification depends on the model.
 - The plugin adds a tool and instructions to eligible chats. It leaves the original message intact. A native start sends a separate `/goal` command to an idle agent. There is no independent scheduler or extra model call for every message.
 - The agent reports evidence. The user can confirm or reject it. A provider finishing a task does not verify the acceptance criteria. Scope changes suggested by the agent need approval.
+
+## How the board updates
+
+The board subscribes to saved goals on the selected host. Creating or updating a goal with the Goal button or `paseo_goal` pushes a new snapshot. The plugin loads its own records once and shares the snapshot across subscribers. It does not scan all chats. A standalone `/goal` command outside this plugin can be visible in the original chat without becoming a board entry. Provider state is checked after a turn and when the goal is opened or refreshed.
+
+The interface and built-in instructions are in English. Requests, story content, existing evidence and agent messages keep their original language.
 
 ## Verification
 
@@ -34,7 +40,7 @@ Choose the level before creating a goal. Each goal retains that level. Old recor
 | Independent     | A separate background Codex agent reviews the result. It needs a configured Codex provider, even for a Claude worker. |
 | Strict          | The independent check must pass and you must approve the result in the UI.                                            |
 
-The check runs on an idle, completed native goal, or after **Uitvoering afronden** for locally tracked work. The verifier receives the recorded request, objective, constraints, criteria, current evidence and commit in a new session. It can read the working folder. This uses model tokens and shares those inputs with the configured provider. Enable only in trusted workspaces. The worker can supply the recorded request. Review it before relying on the result.
+The check runs on an idle, completed native goal, or after **Finish work** for locally tracked work. The verifier receives the recorded request, objective, constraints, criteria, current evidence and commit in a new session. It can read the working folder. This uses model tokens and shares those inputs with the configured provider. Enable only in trusted workspaces. The worker can supply the recorded request. Review it before relying on the result.
 
 The plugin requests a read-only sandbox and verifies the provider options before sending data. The agent gets no automatic approvals from Goals. Other installed integrations and provider permissions remain part of the trust boundary. Incomplete, duplicate or unrecognized findings, missing evidence, stale revisions and interruptions cannot pass. A model judgment is fallible. Use human review for important decisions. A verifier never grants a PR approval or merge.
 
@@ -44,7 +50,7 @@ Automatic repair is off by default. When enabled for code goals it can send a fo
 
 With an active chat mode, Paseo Goals automatically connects to a compatible C4 plugin in the same daemon profile. The PR goal setting in C4 only controls PR tracking and budgets. Reopen a work-item chat. Paseo Goals alone manages interactive goals. C4 supplies the story identity, plan, acceptance criteria and PR checks. It can request summaries of linked goals and check plan ownership. Personal goals stay local. The Goals dashboard shows C4 PR Readiness, Review and Autofix as read-only projections. Only C4 schedules PR jobs. A missing peer blocks linked writes and leaves standalone chats usable.
 
-Discovery files under `PASEO_HOME/goal-link` are private to the profile. Each active writer starts a loopback listener with a fresh key. Requests and replies use authenticated encryption. Keep the profile directory private, including its Windows ACL. There is no shared goal database. The link polls every four seconds and validates the story again for live reads. No automatic import of earlier C4 draft records.
+Discovery files under `PASEO_HOME/goal-link` are private to the profile. Each active writer starts a loopback listener with a fresh key. Requests and replies use authenticated encryption. Keep the profile directory private, including its Windows ACL. There is no shared goal database. Both plugins send change notifications over the local connection. A lightweight version check every 30 seconds recovers missed notifications. Unchanged lists stay local. An older peer falls back to the original four-second interval. Story and ownership checks still run live before protected operations. No automatic import of earlier C4 draft records.
 
 ## Compatibility and storage
 

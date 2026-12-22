@@ -101,6 +101,9 @@ test("A fresh host discovers C4 even when there are no PR goals and drops the li
   for (let i = 0; i < 150 && !events.at(-1); i++) await delay(20);
   assert.equal(events.at(-1), true);
   assert.deepEqual(await query("goals", { kind: "summary" }), []);
+  const first = (await query("goals", { kind: "summary", since: "" })) as { version: string; goals: unknown };
+  assert.deepEqual(first.goals, []);
+  assert.deepEqual(await query("goals", { kind: "summary", since: first.version }), { version: first.version, goals: null });
   values.goalMode = "monitor";
   changed();
   await assert.rejects(query("goals", { kind: "summary" }));

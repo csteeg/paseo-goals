@@ -79,7 +79,11 @@ export async function inspect(p: Host, g: SavedGoal, cwd: string, signal: AbortS
         data: input,
         requiredFormat: {
           items: [
-            { criterionId: "exact id", result: "pass | fail | unknown", finding: "specific evidence or gap in Dutch, max 600 characters" },
+            {
+              criterionId: "exact id",
+              result: "pass | fail | unknown",
+              finding: "specific evidence or gap in English, max 600 characters",
+            },
           ],
         },
       }),

@@ -408,3 +408,46 @@ test("Stop cancels verification and late success cannot restart or finish a Goal
   assert.equal(aborted, true);
   assert.equal((await f.goals.read(f.host, "test")).goal?.state, "stopped");
 });
+
+test("The board and composers share snapshots and receive changes without scanning provider sessions", async (t) => {
+  const f = await setup(t);
+  const subscribers = [[], [], []] as string[][];
+  const stop = new AbortController();
+  let attach: () => void = () => assert.fail("Missing goals.watch");
+  const server = {
+    addHook() {},
+    handle(rpc: { name: string }, watch: (input: object, ctx: object) => void) {
+      if (rpc.name === "goals.watch")
+        attach = () => {
+          for (const events of subscribers)
+            watch(
+              {},
+              {
+                signal: stop.signal,
+                paseo: f.host,
+                push: async (event: { goals: { title: string }[] }) => {
+                  events.push(event.goals[0]?.title ?? "empty");
+                },
+              },
+            );
+        };
+    },
+  } as unknown as PluginServerContext;
+  const engine = registerGoals(server, f.deps);
+  t.after(() => {
+    stop.abort();
+    engine.stop();
+  });
+  const summaries = t.mock.method(engine.goals, "summaries");
+  const read = t.mock.fn(f.deps.read!);
+  f.deps.read = read;
+  attach();
+  await engine.goals.init();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(summaries.mock.callCount(), 1);
+  assert.equal(read.mock.callCount(), 0);
+  await engine.goals.change(f.host, { agentId: f.agent.id, revision: 0, requestId: "board", action: start });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(summaries.mock.callCount(), 2);
+  for (const events of subscribers) assert.deepEqual(events, ["empty", start.scope.title]);
+});

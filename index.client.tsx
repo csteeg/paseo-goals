@@ -1,3 +1,4 @@
+import { prCriterion, prMessage, prReason } from "./client/goals/pr-view.ts";
 import { prGoalsWatch, prTemplates, type PrGoal } from "./shared/goals/pr.ts";
 import {
   useSubscription,
@@ -22,7 +23,7 @@ function Settings({ theme }: PluginSurfaceProps) {
   if (settings.status !== "ready")
     return (
       <Text style={{ padding: 16, color: theme.colors.foreground }}>
-        {settings.status === "loading" ? "Laden…" : "Controleer de opgeslagen instellingen van Paseo Goals."}
+        {settings.status === "loading" ? "Loading…" : "Check the saved Paseo Goals settings."}
       </Text>
     );
   return (
@@ -50,7 +51,7 @@ function PrList({ theme, onlyOpen, attention }: { theme: PluginSurfaceProps["the
   const [selected, expand] = useState<string | null>(null);
   useSubscription(prGoalsWatch, noArgs, (event) => set(event));
   if (!data || (!data.problem && !data.goals.length)) return null;
-  if (data.problem) return <Text style={{ color: c.foregroundMuted }}>{data.problem}</Text>;
+  if (data.problem) return <Text style={{ color: c.foregroundMuted }}>{prMessage(data.problem)}</Text>;
   const roots = data.goals.filter(
     (g) =>
       g.template === "readiness" &&
@@ -65,14 +66,14 @@ function PrList({ theme, onlyOpen, attention }: { theme: PluginSurfaceProps["the
           <Pressable accessibilityRole="button" onPress={() => expand(selected === root.id ? null : root.id)}>
             <Text style={{ color: c.foreground, fontWeight: "600" }}>{root.url}</Text>
             <Text style={{ color: root.state === "verified" ? c.statusSuccess : c.foregroundMuted }}>
-              {root.state} · {root.head.slice(0, 10)} · {root.reason}
+              {root.state} · {root.head.slice(0, 10)} · {prReason(root)}
             </Text>
           </Pressable>
           {selected === root.id && (
             <>
-              {root.criteria.map((item) => (
+              {root.criteria.map((item, index) => (
                 <Text key={item.label} style={{ color: c.foreground }}>
-                  {item.met ? "✓" : "○"} {item.label}
+                  {item.met ? "✓" : "○"} {prCriterion(root, index)}
                 </Text>
               ))}
               {data.goals
@@ -82,7 +83,7 @@ function PrList({ theme, onlyOpen, attention }: { theme: PluginSurfaceProps["the
                     <Text style={{ color: c.foreground }}>
                       {prTemplates[child.template].title} · {child.head.slice(0, 10)} · {child.state}
                     </Text>
-                    <Text style={{ color: c.foregroundMuted }}>{child.reason}</Text>
+                    <Text style={{ color: c.foregroundMuted }}>{prReason(child)}</Text>
                     {child.attempts.map((a, i) => (
                       <Text key={i} style={{ color: c.foregroundMuted }}>
                         {a.agentId} · {a.sessionId} · {a.status}
@@ -109,11 +110,11 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
   );
   const buttons = [
     ["open", "Open"],
-    ["attention", "Aandacht nodig"],
-    ["all", "Alle"],
+    ["attention", "Needs attention"],
+    ["all", "All"],
   ] as const;
   if (settings.status !== "ready" || settings.values.goalMode === "off")
-    return <Text style={{ color: c.foreground, padding: 16 }}>Activeer Goals in de hostinstellingen.</Text>;
+    return <Text style={{ color: c.foreground, padding: 16 }}>Enable Goals in the host settings.</Text>;
   return (
     <ScrollView
       keyboardShouldPersistTaps="handled"
@@ -122,7 +123,7 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
       {current ? (
         <View style={{ gap: 14 }}>
           <Pressable onPress={() => select(null)} accessibilityRole="button">
-            <Text style={{ color: c.accent, paddingVertical: 8 }}>← Alle doelen</Text>
+            <Text style={{ color: c.accent, paddingVertical: 8 }}>← All goals</Text>
           </Pressable>
           <GoalPanel
             key={current.id}
@@ -164,10 +165,10 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
           {!items.length && (
             <Text style={{ color: c.foregroundMuted }}>
               {goals.length
-                ? "Geen doelen voor dit filter."
+                ? "No goals match this filter."
                 : settings.values.goalMode === "monitor"
-                  ? "Je kijkt mee. Kies een actieve modus in de instellingen van Paseo Goals om doelen te starten."
-                  : "Open een gewone chat en kies Goal naast het invoerveld."}
+                  ? "Monitor mode is on. Choose an active mode in Paseo Goals settings to start goals."
+                  : "Open a regular chat and select Goal next to the message box."}
             </Text>
           )}
           {items.map((g) => (
@@ -179,7 +180,7 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
             >
               <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
                 {g.story ? "AB#" + g.story.id + " · " : ""}
-                {g.provider} · {new Date(g.updatedAt).toLocaleString("nl-NL")}
+                {g.provider} · {new Date(g.updatedAt).toLocaleString("en-GB")}
               </Text>
               <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "600" }}>{g.title}</Text>
               <Text style={{ color: g.state === "verified" && !g.stale ? c.statusSuccess : c.foreground }}>

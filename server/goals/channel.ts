@@ -80,7 +80,7 @@ export async function serve(side: Side, read: (input: unknown) => Promise<unknow
     return stop;
   } catch {
     stop();
-    throw new Error("Goal-link niet beschikbaar.");
+    throw new Error("Goal connection unavailable.");
   }
 }
 
@@ -118,47 +118,95 @@ export async function query(side: Side, input: unknown): Promise<unknown> {
   });
 }
 
-// Retry discovery after either plugin reloads. A disabled integration never serves requests.
+// Peers send an authenticated invalidation, never a command or a goal. A version
+// check repairs missed events. Old peers keep their original four-second cadence.
+const changed = z.object({ kind: z.literal("changed") }).strict();
 export function maintain(
   side: Side,
   enabled: () => Promise<boolean>,
   read: (input: unknown) => Promise<unknown>,
-  sync: () => Promise<void>,
+  sync: () => Promise<"legacy" | void>,
 ) {
+  const peer = side === "c4" ? "goals" : "c4";
   let stop: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let notification: ReturnType<typeof setTimeout> | undefined;
   let busy = false,
-    closed = false;
+    again = false,
+    closed = false,
+    legacy = false;
+  function signal() {
+    if (!stop || closed || notification || legacy) return;
+    notification = setTimeout(() => {
+      notification = undefined;
+      if (stop && !closed) void query(peer, { kind: "changed" }).catch(() => {});
+    }, 60);
+    notification.unref();
+  }
+  function disconnect() {
+    clearTimeout(notification);
+    notification = undefined;
+    if (!stop) return;
+    stop();
+    stop = undefined;
+    if (!legacy) void query(peer, { kind: "changed" }).catch(() => {});
+    legacy = false;
+  }
+  function wake() {
+    if (closed) return;
+    if (busy) {
+      again = true;
+      return;
+    }
+    clearTimeout(timer);
+    timer = setTimeout(() => void tick(), 10);
+    timer.unref();
+  }
   async function tick() {
-    if (busy || closed) return;
+    if (closed || busy) return;
     busy = true;
     try {
       if (!(await enabled())) {
-        stop?.();
-        stop = undefined;
+        disconnect();
         return;
       }
       if (closed) return;
-      stop ??= await serve(side, async (input) => {
-        if (closed || !(await enabled())) throw Error();
-        return read(input);
-      });
-      if (closed) {
-        stop();
-        return;
+      if (!stop) {
+        stop = await serve(side, async (input) => {
+          if (closed || !(await enabled())) throw Error();
+          if (changed.safeParse(input).success) {
+            legacy = false;
+            wake();
+            return true;
+          }
+          return read(input);
+        });
+        if (closed) {
+          disconnect();
+          return;
+        }
+        signal();
       }
-      await sync();
+      legacy = (await sync()) === "legacy";
     } catch {
-      /* The peer may be absent or restarting. */
+      // The peer may be absent or restarting.
     } finally {
       busy = false;
+      if (!closed) {
+        timer = setTimeout(() => void tick(), again ? 10 : legacy ? 4000 : 30000);
+        timer.unref();
+        again = false;
+      }
     }
   }
-  const timer = setInterval(() => void tick(), 4000);
-  timer.unref();
   void tick();
-  return () => {
-    closed = true;
-    clearInterval(timer);
-    stop?.();
+  return {
+    wake,
+    signal,
+    stop() {
+      closed = true;
+      clearTimeout(timer);
+      disconnect();
+    },
   };
 }

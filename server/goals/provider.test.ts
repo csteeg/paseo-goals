@@ -1,0 +1,240 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
+import { test, type TestContext } from "node:test";
+import { changeNative, readNative, type NativeCommand } from "./provider.ts";
+import { transcriptGoal } from "./provider-state.ts";
+
+const thread = "01941d27-f9df-755c-a24e-9efdc2a32068";
+const marker = "5ae16d17-33ac-460c-b89b-a414feb45318";
+const owner = async () => true;
+const agentId = "agent-1";
+
+async function profile(t: TestContext, provider = "codex") {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "goals-provider-")));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const agent = {
+    id: agentId,
+    provider,
+    workspaceId: "workspace",
+    cwd: home,
+    runtimeInfo: { provider, sessionId: thread },
+    status: "idle",
+    pendingPermissions: [] as string[],
+    background: false,
+    providerUnavailable: false,
+  };
+  const host = {
+    agent,
+    home,
+    sent: [] as string[],
+    held: false,
+    supported: true,
+    respond: async (_text: string) => {},
+  };
+  const api = {
+    agents: {
+      ref: () => ({
+        refresh: async () => ({ agent }),
+        commands: async () => ({
+          agentId,
+          commands: host.supported ? [{ name: "goal", kind: provider === "claude" ? "skill" : "command" }] : [],
+        }),
+        queue: { list: async () => ({ held: host.held, items: [] }) },
+        send: async (text: string, options: { activeTurnBehavior: string }) => {
+          assert.equal(options.activeTurnBehavior, "steer");
+          host.sent.push(text);
+          await host.respond(text);
+        },
+      }),
+    },
+    config: {
+      get: async () => ({
+        config: { providers: { [provider]: { env: { CLAUDE_CONFIG_DIR: home, CODEX_HOME: home, CODEX_SQLITE_HOME: home } } } },
+      }),
+    },
+  } as unknown as Parameters<typeof readNative>[0];
+  return { host, api, read: () => readNative(api, agentId) };
+}
+
+function codexFixture(home: string, filename = "goals_1.sqlite") {
+  const file = join(home, filename);
+  const setup = new DatabaseSync(file);
+  setup.exec("CREATE TABLE thread_goals(thread_id TEXT PRIMARY KEY,goal_id TEXT,objective TEXT,status TEXT,time_used_seconds INTEGER)");
+  setup.close();
+  return (state: string, text = "Implementeer de story", id = "g1") => {
+    const db = new DatabaseSync(file);
+    try {
+      if (state === "clear") db.prepare("DELETE FROM thread_goals WHERE thread_id=?").run(thread);
+      else db.prepare("INSERT OR REPLACE INTO thread_goals VALUES(?,?,?,?,?)").run(thread, id, text, state, 47);
+    } finally {
+      db.close();
+    }
+  };
+}
+
+test("Codex reads the saved thread and confirms each command through a fresh observation", async (t) => {
+  const { host, api, read } = await profile(t);
+  const put = codexFixture(host.home);
+  const change = async (command: NativeCommand) => changeNative(api, agentId, await read(), command, owner);
+  let title = "";
+  host.respond = async (text) => {
+    const arg = text.slice("/goal ".length);
+    if (!["clear", "resume", "pause"].includes(arg)) title = arg;
+    put(arg === "clear" ? "clear" : arg === "pause" ? "paused" : "active", title);
+  };
+  assert.equal((await read()).state, "none");
+  const started = await change({ kind: "create", objective: "Doel A" });
+  assert.equal(started.id, "g1");
+  assert.equal(started.seconds, 47);
+  assert.equal((await change({ kind: "revise", objective: "Doel B" })).objective, "Doel B");
+  assert.equal((await change({ kind: "pause" })).state, "paused");
+  await assert.rejects(change({ kind: "revise", objective: "Doel C" }));
+  assert.equal((await change({ kind: "resume" })).state, "active");
+  assert.equal((await change({ kind: "clear" })).state, "none");
+  assert.deepEqual(host.sent, ["/goal Doel A", "/goal Doel B", "/goal pause", "/goal resume", "/goal clear"]);
+});
+
+test("unknown storage, unsupported status, config override and unavailable provider cannot claim an empty thread", async (t) => {
+  const { host, read } = await profile(t);
+  assert.equal((await read()).state, "unknown");
+  const put = codexFixture(host.home, "state_5.sqlite");
+  put("budget_limited");
+  assert.equal((await read()).state, "limited");
+  put("active", "password=secret-example");
+  assert.equal((await read()).state, "unknown");
+  put("new-status");
+  assert.equal((await read()).state, "unknown");
+  put("complete");
+  assert.equal((await read()).state, "complete");
+  await writeFile(join(host.home, "config.toml"), 'sqlite_home = "secret-directory"');
+  const snapshot = await read();
+  assert.equal(snapshot.state, "unknown");
+  assert.ok(!JSON.stringify(snapshot).includes("secret-directory"));
+  host.agent.providerUnavailable = true;
+  assert.equal((await read()).interactive, false);
+  assert.deepEqual(host.sent, []);
+});
+
+test("re-check identity, command, queue, permissions and ownership before dispatch", async (t) => {
+  const { host, api, read } = await profile(t);
+  const put = codexFixture(host.home);
+  const empty = await read();
+  const start = (objective: string, allow = owner) => changeNative(api, agentId, empty, { kind: "create", objective }, allow);
+  for (const text of ["", "  RESET ", "clear", "resume", "stop", "pause", "off", "none", "cancel"]) await assert.rejects(start(text));
+  await assert.rejects(start("X", async () => false));
+  await assert.rejects(start("password=secret-example"));
+  host.supported = false;
+  await assert.rejects(start("X"));
+  host.supported = true;
+  host.held = true;
+  await assert.rejects(start("X"));
+  host.held = false;
+  host.agent.pendingPermissions = ["p1"];
+  await assert.rejects(start("X"));
+  host.agent.pendingPermissions = [];
+  host.agent.status = "running";
+  await assert.rejects(start("X"));
+  host.agent.status = "idle";
+  host.agent.background = true;
+  await assert.rejects(start("X"));
+  host.agent.background = false;
+  host.agent.runtimeInfo.sessionId = marker;
+  await assert.rejects(start("X"));
+  host.agent.runtimeInfo.sessionId = thread;
+  put("active");
+  await assert.rejects(start("X"));
+  const old = await read();
+  put("active", "Extern gewijzigd");
+  await assert.rejects(changeNative(api, agentId, old, { kind: "clear" }, owner));
+  assert.deepEqual(host.sent, []);
+});
+
+test("ambiguous dispatch returns unknown, never echoes the provider error or resends", async (t) => {
+  const { host, api, read } = await profile(t);
+  codexFixture(host.home);
+  host.respond = async () => {
+    throw new Error("never-echo-credentials");
+  };
+  const result = await changeNative(api, agentId, await read(), { kind: "create", objective: "Test A" }, owner);
+  assert.equal(result.state, "unknown");
+  assert.ok(!JSON.stringify(result).includes("never-echo-credentials"));
+  assert.deepEqual(host.sent, ["/goal Test A"]);
+});
+
+const record = (met: boolean, flags: object = {}, other: object = {}) =>
+  JSON.stringify({
+    type: "attachment",
+    sessionId: thread,
+    isSidechain: false,
+    uuid: marker,
+    attachment: { type: "goal_status", condition: "Doel", met, ...flags },
+    ...other,
+  });
+
+test("A provider without native support does not receive slash commands", async (t) => {
+  const { host, api, read } = await profile(t, "other");
+  const snapshot = await read();
+  assert.equal(snapshot.state, "unsupported");
+  await assert.rejects(changeNative(api, agentId, snapshot, { kind: "create", objective: "Doel" }, owner));
+  assert.deepEqual(host.sent, []);
+});
+
+test("The observed thread must still be the recipient when the send resolves", async (t) => {
+  const { host, api, read } = await profile(t);
+  const put = codexFixture(host.home);
+  host.respond = async () => {
+    put("active", "Doel");
+    host.agent.runtimeInfo.sessionId = marker;
+  };
+  const snapshot = await changeNative(api, agentId, await read(), { kind: "create", objective: "Doel" }, owner);
+  assert.equal(snapshot.state, "unknown");
+  assert.deepEqual(host.sent, ["/goal Doel"]);
+});
+
+test("Claude ignores another session and sidechains, verifies the original start marker and treats clear separately", () => {
+  const start = record(false, { sentinel: true });
+  assert.equal(
+    transcriptGoal(thread, [start, record(true, {}, { sessionId: marker }), record(true, {}, { isSidechain: true })], true)?.state,
+    "active",
+  );
+  assert.equal(transcriptGoal(thread, [start, record(false, { failed: true })], true)?.state, "blocked");
+  assert.equal(transcriptGoal(thread, [start, record(true)], true)?.state, "complete");
+  assert.equal(transcriptGoal(thread, [start, record(true, { sentinel: true })], true), null);
+  assert.throws(() => transcriptGoal(thread, [record(true)], true));
+  assert.throws(() => transcriptGoal(thread, [], false));
+  assert.throws(() => transcriptGoal(thread, [start, record(true, { condition: "Iets anders" })], true));
+});
+
+test("Claude clears a saved goal on pause and starts a fresh goal when explicitly resumed", async (t) => {
+  const { host, api, read } = await profile(t, "claude");
+  const project = join(host.home, "projects", host.home.replace(/[^a-zA-Z0-9]/g, "-"));
+  await mkdir(project, { recursive: true });
+  const file = join(project, thread + ".jsonl");
+  const start = record(false, { sentinel: true });
+  const cleared = record(true, { sentinel: true });
+  assert.equal((await read()).state, "unknown");
+  await writeFile(file, start);
+  assert.equal((await read()).state, "unknown");
+  await writeFile(file, start + "\n");
+  host.respond = async () => {
+    await writeFile(file, [start, cleared, ""].join("\n"));
+  };
+  const paused = await changeNative(api, agentId, await read(), { kind: "pause" }, owner);
+  assert.equal(paused.state, "none");
+  host.respond = async () => {
+    await writeFile(file, [start, cleared, record(false, { sentinel: true }, { uuid: thread }), ""].join("\n"));
+  };
+  const resumed = await changeNative(api, agentId, paused, { kind: "create", objective: "Doel" }, owner);
+  assert.equal(resumed.state, "active");
+  assert.equal(resumed.id, thread);
+  await writeFile(file, [start, record(false, { failed: true }), ""].join("\n"));
+  const blocked = await read();
+  assert.equal(blocked.state, "blocked");
+  const retried = await changeNative(api, agentId, blocked, { kind: "resume" }, owner);
+  assert.equal(retried.state, "active");
+  assert.notEqual(retried.id, blocked.id);
+  assert.deepEqual(host.sent, ["/goal clear", "/goal Doel", "/goal Doel"]);
+});

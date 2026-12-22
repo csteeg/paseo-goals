@@ -1,0 +1,81 @@
+import { z } from "zod";
+
+export const goalMode = z.enum(["off", "monitor", "manual", "suggest", "smart", "always"]);
+export type GoalMode = z.infer<typeof goalMode>;
+const text = (size: number) => z.string().trim().min(1).max(size);
+export const storyKey = z.object({ organization: text(50), project: text(200), id: z.number().int().positive() });
+export type StoryKey = z.infer<typeof storyKey>;
+export function sameStory(a: StoryKey, b: StoryKey) {
+  return a.id === b.id && a.organization.toLowerCase() === b.organization.toLowerCase() && a.project === b.project;
+}
+export const goalSummary = z.object({
+  id: text(200),
+  agentId: text(200),
+  workspaceId: z.string().nullable(),
+  provider: z.string(),
+  title: text(160),
+  state: z.enum(["draft", "active", "paused", "blocked", "limited", "review", "verified", "stopped", "pending", "conflict"]),
+  confirmed: z.number(),
+  total: z.number(),
+  updatedAt: z.string(),
+  story: storyKey.nullable(),
+  step: z.string(),
+  question: z.string().nullable(),
+  stale: z.boolean(),
+  revision: z.number(),
+  native: z.boolean(),
+});
+export type GoalSummary = z.infer<typeof goalSummary>;
+export const goalScope = z.object({
+  title: text(160),
+  objective: text(1800),
+  constraints: z.string().trim().max(800),
+  criteria: z.array(text(800)).max(30),
+  checkPr: z.boolean(),
+  requiresCode: z.boolean().optional(),
+});
+export type GoalScope = z.infer<typeof goalScope>;
+export const criterion = z.object({
+  id: text(80),
+  text: text(4000),
+  source: z.enum(["story", "user", "ci"]),
+  status: z.enum(["open", "reported", "confirmed", "failed", "stale"]),
+  note: z.string(),
+  at: z.string(),
+  head: z.string().nullable(),
+});
+export type Criterion = z.infer<typeof criterion>;
+export const goalVersion = z.object({
+  at: z.string(),
+  actor: z.enum(["agent", "user", "provider"]),
+  scope: goalScope,
+  reason: z.string(),
+  criteria: z.array(criterion),
+  revision: z.number(),
+});
+export const goalDetail = goalSummary.extend({
+  pendingScope: goalScope.nullable(),
+  plan: z.array(z.object({ title: z.string(), status: z.string() })),
+  scope: goalScope,
+  original: z.string(),
+  criteria: z.array(criterion),
+  history: z.array(goalVersion),
+  storyRevision: z.number().nullable(),
+  incoming: z.array(z.string()).nullable(),
+  prUrl: z.string().nullable(),
+  head: z.string().nullable(),
+  message: z.string(),
+  seconds: z.number().nullable(),
+});
+export type GoalDetail = z.infer<typeof goalDetail>;
+export const goalAction = z.discriminatedUnion("kind", [
+  z.object({ kind: z.enum(["create", "propose"]), scope: goalScope, original: text(2000) }),
+  z.object({ kind: z.literal("revise"), scope: goalScope, reason: text(300) }),
+  z.object({ kind: z.literal("step"), step: text(240), question: text(300).nullable() }),
+  z.object({ kind: z.enum(["confirm", "reject", "evidence"]), criterionId: text(80), note: text(600) }),
+  z.object({ kind: z.literal("mode"), mode: goalMode.nullable() }),
+  z.object({
+    kind: z.enum(["start", "pause", "resume", "stop", "verify", "finish", "acceptSource", "delete", "acceptRevision", "dismissRevision"]),
+  }),
+]);
+export type GoalAction = z.infer<typeof goalAction>;

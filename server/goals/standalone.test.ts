@@ -39,7 +39,7 @@ async function setup(t: TestContext) {
     for (const lock of locks) lock.close();
     await rm(folder, { recursive: true, force: true });
   });
-  const prefs: Preferences = { goalMode: "smart", goalStandaloneDisabled: true };
+  const prefs: Preferences = { goalMode: "smart" };
   const agent = {
     id: "test",
     provider: "local",
@@ -88,7 +88,16 @@ test("Local-only goals preserve evidence, user confirmation, pause and history o
   assert.equal((await new Goals(f.deps).read(f.host, "test")).goal, null);
 });
 
-test("Hook excludes delegated sessions and imported history and respects monitor and opt-in", async (t) => {
+test("Legacy switches are ignored while explicit host preferences survive upgrades", () => {
+  const legacy = { c4: false, goalStandaloneDisabled: false };
+  assert.deepEqual(preferences.schema.parse(legacy), { goalMode: "smart", verification: "basic", autoRepair: false, repairBudget: 2 });
+  for (const goalMode of ["off", "monitor", "manual", "suggest", "smart", "always"]) {
+    const saved = { goalMode, verification: "strict", autoRepair: true, repairBudget: 3 };
+    assert.deepEqual(preferences.schema.parse({ ...legacy, ...saved }), saved);
+  }
+});
+
+test("Hook excludes delegated sessions and imported history and respects monitor and defaults to Smart", async (t) => {
   const f = await setup(t);
   const engine = registerGoals({ addHook: () => {}, handle: () => {} } as unknown as PluginServerContext, f.deps);
   t.after(engine.stop);
@@ -100,9 +109,10 @@ test("Hook excludes delegated sessions and imported history and respects monitor
     reason: "resume",
     tools: [],
   } as unknown as PluginSessionOpenRequest;
-  Object.assign(f.prefs, preferences.schema.parse({}));
+  f.prefs.goalMode = "monitor";
   assert.equal(await engine.opening(q, true), undefined);
-  Object.assign(f.prefs, { goalMode: "smart", goalStandaloneDisabled: true });
+  Object.assign(f.prefs, preferences.schema.parse({}));
+  assert.equal(f.prefs.goalMode, "smart");
   const open = await engine.opening(q, true);
   assert.equal(open?.tool.name, "paseo_goal");
   for (const other of ["paseo_goal", "goal_manager", "c4_goal"]) {

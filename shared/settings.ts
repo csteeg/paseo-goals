@@ -9,9 +9,7 @@ export const preferences = defineSettings({
     verification: verificationMode.default("basic"),
     autoRepair: z.boolean().default(false),
     repairBudget: z.number().int().min(0).max(5).default(2),
-    c4: z.boolean().default(false),
-    goalMode: goalMode.default("monitor"),
-    goalStandaloneDisabled: z.boolean().default(false),
+    goalMode: goalMode.default("smart"),
   }),
 });
 export type Preferences = z.output<typeof preferences.schema>;

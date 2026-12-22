@@ -11,14 +11,7 @@ export default function activate(server: PluginServerContext) {
   const lock = singleWriter(folder);
   const enabled = async () => {
     const s = await settings.read();
-    return (
-      s.status === "ready" &&
-      s.values.c4 &&
-      s.values.goalStandaloneDisabled &&
-      s.values.goalMode !== "off" &&
-      s.values.goalMode !== "monitor" &&
-      (await lock.owned())
-    );
+    return s.status === "ready" && s.values.goalMode !== "off" && s.values.goalMode !== "monitor" && (await lock.owned());
   };
   const module = registerGoals(server, {
     sources: c4Sources(enabled),
@@ -26,10 +19,10 @@ export default function activate(server: PluginServerContext) {
     owned: lock.owned,
     async settings() {
       const snapshot = await settings.read();
-      return snapshot.status === "ready" ? snapshot.values : { goalMode: "off", goalStandaloneDisabled: false };
+      return snapshot.status === "ready" ? snapshot.values : { goalMode: "off" };
     },
   });
-  const link = linkC4(server, module.goals, enabled, module.refresh);
+  const link = linkC4(server, module.goals, enabled, module.refresh, module.setC4Available);
   const unsubscribe = settings.subscribe(() => {
     link.reset();
     module.goals.changedSettings();

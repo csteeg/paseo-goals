@@ -4,7 +4,6 @@ import type { GoalMode, StoryKey } from "../../shared/goals/model.ts";
 export type Host = PluginHandlerContext["paseo"];
 export type Preferences = {
   goalMode: GoalMode;
-  goalStandaloneDisabled: boolean;
   verification?: "off" | "basic" | "independent" | "strict";
   autoRepair?: boolean;
   repairBudget?: number;

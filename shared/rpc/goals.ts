@@ -22,5 +22,5 @@ export const goalChange = defineRpc({
 export const goalsWatch = defineSubscription({
   name: "goals.watch",
   input: z.object({}),
-  event: z.object({ goals: z.array(goalSummary) }),
+  event: z.object({ goals: z.array(goalSummary), c4Available: z.boolean().optional() }),
 });

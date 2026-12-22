@@ -84,6 +84,7 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
   const goals = new Goals(deps);
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   let closed = false;
+  let c4Available = false;
   let host: Paseo | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let workChanged = false;
@@ -110,7 +111,7 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
           if (signal.aborted || closed) return;
           const settings = await deps.settings();
           if (settings.goalMode !== "off") await goals.init();
-          if (!signal.aborted && !closed) await push({ goals: settings.goalMode === "off" ? [] : goals.summaries() });
+          if (!signal.aborted && !closed) await push({ goals: settings.goalMode === "off" ? [] : goals.summaries(), c4Available });
         })
         .catch(() => {});
     };
@@ -161,7 +162,7 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
       void deps
         .settings()
         .then(async (settings) => {
-          if (closed || settings.goalMode === "off" || settings.goalMode === "monitor" || !settings.goalStandaloneDisabled) return;
+          if (closed || settings.goalMode === "off" || settings.goalMode === "monitor") return;
           await goals.init();
           if (!closed && goals.summaries().some((g) => g.agentId === id)) await goals.afterTurn(p, id, success);
         })
@@ -173,6 +174,11 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
   return {
     goals,
     refresh,
+    setC4Available(available: boolean) {
+      if (c4Available === available) return;
+      c4Available = available;
+      goals.notify();
+    },
     useHost: (p: Paseo) => {
       host = p;
     },

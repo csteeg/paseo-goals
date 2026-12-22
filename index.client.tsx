@@ -49,7 +49,8 @@ function PrList({ theme, onlyOpen, attention }: { theme: PluginSurfaceProps["the
   const [data, set] = useState<{ problem: string | null; goals: PrGoal[] } | null>(null);
   const [selected, expand] = useState<string | null>(null);
   useSubscription(prGoalsWatch, noArgs, (event) => set(event));
-  if (!data || data.problem) return <Text style={{ color: c.foregroundMuted }}>{data?.problem ?? "C4 laden…"}</Text>;
+  if (!data || (!data.problem && !data.goals.length)) return null;
+  if (data.problem) return <Text style={{ color: c.foregroundMuted }}>{data.problem}</Text>;
   const roots = data.goals.filter(
     (g) =>
       g.template === "readiness" &&
@@ -157,7 +158,7 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
               </Pressable>
             ))}
           </View>
-          {settings.values.c4 && settings.values.goalStandaloneDisabled && settings.values.goalMode !== "monitor" && (
+          {settings.values.goalMode !== "monitor" && (
             <PrList theme={theme} onlyOpen={filter !== "all"} attention={filter === "attention"} />
           )}
           {!items.length && (

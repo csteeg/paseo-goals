@@ -10,7 +10,7 @@ Use a separate test profile for this preview. A Paseo server plugin runs with th
 paseo plugin install git:csteeg/paseo-goals
 ```
 
-1. Open **Settings → Paseo Goals** on the host. The default **Monitor** mode is read-only. Make sure no other plugin manages goals for ordinary chats. Confirm this in the settings to select **Smart**, or choose **Manual** or **Suggest** for explicit starts.
+1. **Smart** is the default for new hosts. Paseo Goals assumes it manages ordinary chats. You can change the mode under **Settings → Paseo Goals**. Existing mode and verification choices are preserved.
 2. Open a fresh interactive chat. Choose **Goal** near the message box to enter a goal, or ask the agent to track a task in Smart mode. For example, ask it to compare two approaches, list assumptions and recommend one without editing any files.
 3. For a non-code result, turn off the clean-commit requirement. For code, confirm evidence on the commit you actually checked. A changed commit or a dirty worktree requires rechecking.
 4. Open **Goals** in the sidebar. Select an entry to review evidence, see changes, pause, resume or return to its agent. The **Aandacht nodig** filter highlights questions, conflicts and pending checks.
@@ -40,9 +40,9 @@ The plugin requests a read-only sandbox and verifies the provider options before
 
 Automatic repair is off by default. When enabled for code goals it can send a follow-up to the original idle chat on a definite failure, referencing only criterion IDs. The default limit is two attempts, adjustable from zero to five. A repeated failure on the same commit, a question or inconclusive evidence stops automatic work. An interrupted send is never replayed automatically.
 
-## Optional C4 link
+## Automatic C4 link
 
-On the same daemon, enable an active mode and the link in both plugins. Reopen a work-item chat. Paseo Goals alone manages interactive goals. C4 supplies the story identity, plan, acceptance criteria and PR checks. It can request summaries of linked goals and check plan ownership. Personal goals stay local. The Goals dashboard shows C4 PR Readiness, Review and Autofix as read-only projections. Only C4 schedules PR jobs. A missing peer blocks linked writes and leaves standalone chats usable.
+With an active chat mode, Paseo Goals automatically connects to a compatible C4 plugin in the same daemon profile. The PR goal setting in C4 only controls PR tracking and budgets. Reopen a work-item chat. Paseo Goals alone manages interactive goals. C4 supplies the story identity, plan, acceptance criteria and PR checks. It can request summaries of linked goals and check plan ownership. Personal goals stay local. The Goals dashboard shows C4 PR Readiness, Review and Autofix as read-only projections. Only C4 schedules PR jobs. A missing peer blocks linked writes and leaves standalone chats usable.
 
 Discovery files under `PASEO_HOME/goal-link` are private to the profile. Each active writer starts a loopback listener with a fresh key. Requests and replies use authenticated encryption. Keep the profile directory private, including its Windows ACL. There is no shared goal database. The link polls every four seconds and validates the story again for live reads. No automatic import of earlier C4 draft records.
 
@@ -56,4 +56,4 @@ By default, the daemon stores its own JSON history and writer lock under `PASEO_
 
 ## Development
 
-Use Node.js 24 and run `npm ci` followed by `npm run check`. The tests use temporary directories, fake provider sessions and synthetic evidence. The `GoalSources` interface is optional. The C4 adapter is optional. This plugin has no PR scheduler or automatic account handoff.
+Use Node.js 24 and run `npm ci` followed by `npm run check`. The tests use temporary directories, fake provider sessions and synthetic evidence. The `GoalSources` interface is optional. The C4 adapter discovers C4 automatically. This plugin has no PR scheduler or automatic account handoff.

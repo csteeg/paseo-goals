@@ -166,7 +166,7 @@ export class Goals {
     requireGoal(n.interactive && n.provider === a.provider && n.workspaceId === (a.workspaceId ?? null), "Kan de sessie niet bevestigen.");
     const target = targetOf(a.labels ?? {}, a.metadata ?? {});
     if (target !== null) {
-      requireGoal(this.deps.sources, "Schakel de C4-koppeling in.");
+      requireGoal(this.deps.sources, "C4 is niet beschikbaar op deze host.");
       if (this.deps.sources.prepare) requireGoal(await this.deps.sources.prepare(target), "C4 of de gekoppelde story is niet beschikbaar.");
     }
     return { n, cwd: a.cwd, target };
@@ -313,9 +313,7 @@ export class Goals {
       requireGoal(!sensitive(a), "Verwijder geheimen en inloggegevens uit de invoer.");
       if (!via && a.kind === "mode") {
         await this.context(p, agentId);
-        requireGoal(
-          enabled(settings.goalMode) && settings.goalStandaloneDisabled && (await this.deps.owned()) && !this.passive.has(agentId),
-        );
+        requireGoal(enabled(settings.goalMode) && (await this.deps.owned()) && !this.passive.has(agentId));
         if (a.mode) this.overrides.set(agentId, a.mode);
         else this.overrides.delete(agentId);
         this.pendingGeneration.delete(agentId);

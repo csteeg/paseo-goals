@@ -15,7 +15,7 @@ import { personalSession } from "../../shared/goals/routing.ts";
 import { preferences } from "../../shared/settings.ts";
 
 import { GoalPanel } from "./detail.tsx";
-import { useGoals } from "./use-goals.ts";
+import { useGoalFeed } from "./use-goals.ts";
 import { goalQuestion } from "../../shared/goals/display.ts";
 import { forAgent, pill } from "./view.ts";
 
@@ -50,9 +50,8 @@ function Content(props: PluginButtonContentProps) {
 /** Bind only to a mounted chat composer. Drafts have no agent identity yet. */
 function Binding({ host, client }: PluginComposerItemProps & { client: PluginClientContext }) {
   const composer = useComposer();
-  const settings = useSettings(preferences);
-  const groups = useAgents(eligible(settings.status === "ready" && settings.values.c4));
-  const goals = useGoals(host.id);
+  const { goals, c4Available } = useGoalFeed(host.id);
+  const groups = useAgents(eligible(c4Available));
   const registration = useRef<PluginButtonRegistration | null>(null);
   const known = useRef<string | null>(null);
   const matches = (id: string) => client.composers({ agentId: id }).includes(composer);

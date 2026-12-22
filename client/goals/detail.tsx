@@ -352,9 +352,8 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProp
   const change = useRpc(goalChange);
   const settings = useSettings(preferences);
   const mode = settings.status === "ready" ? settings.values.goalMode : "off";
-  const enabled = settings.status === "ready" && settings.values.goalStandaloneDisabled;
   const cache = useQueryClient();
-  const key = ["paseo-goals", hostId, "goal", agentId, id ?? null, mode, enabled];
+  const key = ["paseo-goals", hostId, "goal", agentId, id ?? null, mode];
   const details = useQuery({
     queryKey: key,
     queryFn: () => read(id ? { agentId, id } : { agentId }),
@@ -478,7 +477,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProp
           />
         </View>
       )}
-      {!form && !id && enabled && mode !== "monitor" && (
+      {!form && !id && mode !== "monitor" && (
         <SettingsCard>
           <SettingsSelect<GoalMode | "host">
             label="Modus voor deze sessie"

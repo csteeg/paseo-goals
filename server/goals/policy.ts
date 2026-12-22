@@ -9,7 +9,7 @@ export function eligible(labels: Readonly<Record<string, string>>, metadata: Rea
 export const toolName = "paseo_goal";
 export function effectiveMode(settings: Preferences, override: GoalMode | undefined, passive: boolean): GoalMode {
   if (settings.goalMode === "off") return "off";
-  if (settings.goalMode === "monitor" || !settings.goalStandaloneDisabled || passive) return "monitor";
+  if (settings.goalMode === "monitor" || passive) return "monitor";
   return override ?? settings.goalMode;
 }
 export function agentAllowed(mode: GoalMode, a: GoalAction["kind"]) {

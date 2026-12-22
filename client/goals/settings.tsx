@@ -22,31 +22,14 @@ const hints = {
 type SettingsProps = { values: Preferences; save: (patch: Partial<Preferences>) => void };
 
 export function GoalSettings({ values, save }: SettingsProps) {
-  const { goalMode, goalStandaloneDisabled } = values;
+  const { goalMode } = values;
   return (
     <SettingsSection title="Goals">
       <SettingsCard>
-        <SettingsSwitch
-          label="Geen andere Goal-plugin beheert mijn gewone chats"
-          hint="Controleer dit in Plugins voordat je Paseo Goals laat starten. Bij bevestigen wordt Smart voorgeselecteerd."
-          value={goalStandaloneDisabled}
-          onValueChange={(checked) =>
-            save({
-              goalStandaloneDisabled: checked,
-              goalMode: checked
-                ? goalMode === "off" || goalMode === "monitor"
-                  ? "smart"
-                  : goalMode
-                : goalMode === "off"
-                  ? "off"
-                  : "monitor",
-            })
-          }
-        />
         <SettingsSelect
           label="Modus op deze host"
           value={goalMode}
-          options={goalStandaloneDisabled ? modes : modes.slice(0, 2)}
+          options={modes}
           hint={hints[goalMode] + " Heropen bestaande sessies om de instructies bij te werken."}
           onValueChange={(mode) => save({ goalMode: mode })}
         />
@@ -80,12 +63,6 @@ export function GoalSettings({ values, save }: SettingsProps) {
             )}
           </>
         )}
-        <SettingsSwitch
-          label="C4 koppelen"
-          value={values.c4}
-          onValueChange={(c4) => save({ c4 })}
-          hint="Zet ook de koppeling in C4 aan en kies in beide plugins een actieve modus. Deel alleen samenvattingen van gekoppelde storydoelen. Heropen daarna de storychat."
-        />
       </SettingsCard>
     </SettingsSection>
   );

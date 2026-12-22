@@ -36,7 +36,13 @@ export function c4Sources(enabled: () => Promise<boolean>, call = query): GoalSo
     },
   };
 }
-export function linkC4(server: PluginServerContext, goals: Goals, enabled: () => Promise<boolean>, refresh: (story: boolean) => void) {
+export function linkC4(
+  server: PluginServerContext,
+  goals: Goals,
+  enabled: () => Promise<boolean>,
+  refresh: (story: boolean) => void,
+  setAvailable: (available: boolean) => void,
+) {
   let epoch = "",
     state: { goals: PrGoal[]; problem: string | null } = { goals: [], problem: null };
   const listeners = new Set<() => void>();
@@ -68,15 +74,17 @@ export function linkC4(server: PluginServerContext, goals: Goals, enabled: () =>
         if (!(await enabled())) return;
         if (epoch !== next.epoch) {
           epoch = next.epoch;
+          setAvailable(true);
           refresh(true);
         }
         publish({ goals: next.goals, problem: next.problem });
       } catch {
         if (epoch) {
           epoch = "";
+          setAvailable(false);
           refresh(true);
+          publish({ goals: [], problem: "Verbinding met C4 verbroken. Paseo Goals probeert opnieuw te verbinden." });
         }
-        publish({ goals: [], problem: "Geen verbinding met C4. Controleer op deze host of beide koppelingen aan staan." });
       }
     },
   );
@@ -84,6 +92,7 @@ export function linkC4(server: PluginServerContext, goals: Goals, enabled: () =>
     stop,
     reset() {
       epoch = "";
+      setAvailable(false);
       publish({ goals: [], problem: null });
     },
   };

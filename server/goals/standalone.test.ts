@@ -28,7 +28,17 @@ const start = {
 };
 async function setup(t: TestContext) {
   const folder = await mkdtemp(join(tmpdir(), "paseo-goals-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
+  const locks: ReturnType<typeof singleWriter>[] = [];
+  const writerLock = () => {
+    const lock = singleWriter(folder);
+    locks.push(lock);
+    return lock;
+  };
+  t.after(async () => {
+    // Windows requires every SQLite handle to be closed before unlinking the profile.
+    for (const lock of locks) lock.close();
+    await rm(folder, { recursive: true, force: true });
+  });
   const prefs: Preferences = { goalMode: "smart", goalStandaloneDisabled: true };
   const agent = {
     id: "test",
@@ -58,7 +68,7 @@ async function setup(t: TestContext) {
       .goal;
     return last!;
   }
-  return { host, goals, agent, apply, deps, prefs, native, folder };
+  return { host, goals, agent, apply, deps, prefs, native, folder, writerLock };
 }
 
 test("Local-only goals preserve evidence, user confirmation, pause and history on restart", async (t) => {
@@ -145,12 +155,8 @@ test("Tool enforces scope, session, mode, evidence authority and duplicate reque
 
 test("One process owns a profile. Recovery never erases damaged goal files", async (t) => {
   const f = await setup(t);
-  const one = singleWriter(f.folder),
-    two = singleWriter(f.folder);
-  t.after(() => {
-    one.close();
-    two.close();
-  });
+  const one = f.writerLock(),
+    two = f.writerLock();
   assert.equal(await one.owned(), true);
   assert.equal(await two.owned(), false);
   one.close();
@@ -185,12 +191,8 @@ test("A queued native goal starts once and a change of ownership blocks dispatch
 
 test("A standby cannot cache stale entries before it acquires the profile", async (t) => {
   const f = await setup(t);
-  const a = singleWriter(f.folder),
-    b = singleWriter(f.folder);
-  t.after(() => {
-    a.close();
-    b.close();
-  });
+  const a = f.writerLock(),
+    b = f.writerLock();
   const writer = new Goals({ ...f.deps, owned: a.owned });
   const standby = new Goals({ ...f.deps, owned: b.owned });
   await writer.init();

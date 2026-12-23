@@ -224,6 +224,26 @@ test("G14: PR evidence checks linked head and checkout, regresses on new code ev
   f.facts.head = null;
   assert.equal((await f.refresh()).confirmed, 0);
 });
+test("Repeated story criteria keep distinct evidence and stable IDs across refresh and reload", async (t) => {
+  const f = await fixture(t, "local");
+  f.agent.labels["c4-target"] = "AB#7";
+  f.facts.source.criteria = ["Eis", "Eis", " Extra "];
+  const goal = await f.apply({ ...start, scope: { ...scope, criteria: ["Extra"] } });
+  const ids = goal.criteria.map((c) => c.id);
+  assert.equal(goal.total, 3);
+  assert.equal(new Set(ids).size, 3);
+  const refreshed = await f.refresh();
+  assert.deepEqual(
+    refreshed.criteria.map((c) => c.id),
+    ids,
+  );
+  assert.equal(refreshed.revision, goal.revision);
+  const confirmed = await f.apply({ kind: "confirm", criterionId: ids[1]!, note: "Checked the second occurrence" });
+  assert.equal(confirmed.confirmed, 1);
+  const restored = (await new Goals(f.deps).read(f.p, "a")).goal!;
+  assert.deepEqual(restored.criteria, confirmed.criteria);
+  assert.equal(restored.criteria[0]!.status, "open");
+});
 test("G14: never accept a newer criterion than the one shown to the user", async (t) => {
   const f = await fixture(t);
   f.agent.labels["c4-target"] = "AB#7";
@@ -357,6 +377,23 @@ test("G15: a single damaged record does not hide unrelated healthy goals", async
   assert.ok(res.message);
   assert.equal((await restored.read(f.p, "b")).writable, false);
   assert.equal(restored.planOwner(7, "b", { id: 7, organization: "example-org", project: "Test" }), false);
+});
+test("An older story snapshot cannot authorize confirmation or replace current requirements", async (t) => {
+  const f = await fixture(t);
+  f.agent.labels["c4-target"] = "AB#7";
+  f.facts.source = { revision: 2, criteria: ["Current"] };
+  const goal = await f.apply({ ...start, scope: { ...scope, criteria: [] } });
+  const confirm = { kind: "confirm", criterionId: goal.criteria[0]!.id, note: "Checked" } as const;
+  f.facts.source = { revision: 1, criteria: ["Earlier"] };
+  const stale = await f.apply({ kind: "verify" });
+  assert.equal(stale.stale, true);
+  assert.equal(stale.storyRevision, 2);
+  assert.deepEqual(stale.criteria, goal.criteria);
+  assert.equal((await f.refresh()).stale, true);
+  await assert.rejects(f.apply(confirm));
+  f.facts.source = { revision: 2, criteria: ["Current"] };
+  assert.equal((await f.apply({ kind: "verify" })).stale, false);
+  assert.equal((await f.apply(confirm)).confirmed, 1);
 });
 test("G14: a good Azure read cannot clear uncertainty about native completion", async (t) => {
   const f = await fixture(t);

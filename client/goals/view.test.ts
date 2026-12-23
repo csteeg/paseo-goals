@@ -4,7 +4,18 @@ import assert from "node:assert/strict";
 
 import { goalProgress, goalCountLabel } from "../../shared/goals/display.ts";
 import type { GoalScope, GoalSummary } from "../../shared/goals/model.ts";
-import { criteriaDiff, forAgent, goalControls, sessionStatus, sessionKind, released, scopeDiff, shown } from "./view.ts";
+import {
+  canRevise,
+  changeTarget,
+  criteriaDiff,
+  forAgent,
+  goalControls,
+  sessionStatus,
+  sessionKind,
+  released,
+  scopeDiff,
+  shown,
+} from "./view.ts";
 
 const first: GoalSummary = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -114,6 +125,19 @@ test("scope comparisons show removed requirements and distinguish duplicate crit
     "− All PR checks passing",
     "− x",
   ]);
+});
+
+test("Creating or proposing after a released goal never targets its saved revision", () => {
+  const previous = { ...first, state: "stopped" as const, native: false, revision: 7 };
+  for (const kind of ["create", "propose", "mode"] as const) assert.deepEqual(changeTarget(previous, kind), { revision: 0 });
+  assert.deepEqual(changeTarget(previous, "delete"), { id: previous.id, revision: 7 });
+  assert.deepEqual(changeTarget(first, "revise"), { id: first.id, revision: first.revision });
+});
+
+test("Scope changes are only available for drafts, active goals and goals in review", () => {
+  for (const state of ["active", "draft", "review"] as const) assert.ok(canRevise({ ...first, state }));
+  for (const state of ["paused", "blocked", "limited", "pending", "conflict", "verified", "completed", "stopped"] as const)
+    assert.equal(canRevise({ ...first, state }), false);
 });
 
 test("monitor cannot write and control actions respect native capability, state and stale stories", () => {

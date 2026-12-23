@@ -1,8 +1,8 @@
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { storySession } from "../../shared/goals/story-session.ts";
 import { personalSession } from "../../shared/goals/routing.ts";
-import { goalProgress, goalQuestion, goalStateLabel, stepPercent } from "../../shared/goals/display.ts";
-import type { GoalScope, GoalSummary } from "../../shared/goals/model.ts";
+import { goalActionLabel, goalCountLabel, goalProgress, goalQuestion, goalStateLabel, stepPercent } from "../../shared/goals/display.ts";
+import type { GoalAction, GoalScope, GoalSummary } from "../../shared/goals/model.ts";
 
 export function terminal(goal: GoalSummary) {
   return goal.state === "stopped" || goal.state === "completed" || goal.state === "verified";
@@ -83,6 +83,15 @@ export function scopeDiff(before: GoalScope, after: GoalScope) {
 
 export function released(goal: GoalSummary) {
   return goal.state === "stopped" || ((goal.state === "completed" || goal.state === "verified") && !goal.native);
+}
+
+export function changeTarget(goal: GoalSummary | null | undefined, kind: GoalAction["kind"]) {
+  if (!goal || kind === "create" || kind === "propose" || kind === "mode") return { revision: 0 };
+  return { id: goal.id, revision: goal.revision };
+}
+
+export function canRevise(goal: GoalSummary) {
+  return goal.state === "active" || goal.state === "draft" || goal.state === "review";
 }
 
 export function goalControls(goal: GoalSummary, writable: boolean, nativeAvailable: boolean) {

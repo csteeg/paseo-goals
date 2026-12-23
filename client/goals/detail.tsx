@@ -16,7 +16,7 @@ type Palette = PluginSurfaceProps["theme"]["colors"];
 import { Action, Field, row, type Controls } from "./controls.tsx";
 import { GoalEditor } from "./editor.tsx";
 import { useGoalFeed, useGoals } from "./use-goals.ts";
-import { criteriaDiff, forAgent, goalControls, released, scopeDiff, terminal } from "./view.ts";
+import { canRevise, changeTarget, criteriaDiff, forAgent, goalControls, released, scopeDiff, terminal } from "./view.ts";
 import { modes } from "./settings.tsx";
 
 const date = (at: string) => new Date(at).toLocaleString("en-GB");
@@ -100,7 +100,7 @@ function ScopeChanges({ goal, c, busy, submit, writable }: { goal: Detail; writa
           <Text selectable style={{ color: c.foreground }}>
             {criteriaDiff(story, goal.incoming).join("\n") || "The order of the criteria has changed."}
           </Text>
-          {writable && (
+          {writable && goal.state !== "limited" && (
             <Action c={c} label="Use updated story criteria" disabled={busy} onPress={() => void submit({ kind: "acceptSource" })} />
           )}
         </>
@@ -113,7 +113,9 @@ function ScopeChanges({ goal, c, busy, submit, writable }: { goal: Detail; writa
           </Text>
           {writable && (
             <View style={row}>
-              <Action c={c} label="Accept changes" disabled={busy} onPress={() => void submit({ kind: "acceptRevision" })} />
+              {canRevise(goal) && (
+                <Action c={c} label="Accept changes" disabled={busy} onPress={() => void submit({ kind: "acceptRevision" })} />
+              )}
               <Action c={c} label="Decline" disabled={busy} onPress={() => void submit({ kind: "dismissRevision" })} />
             </View>
           )}
@@ -171,8 +173,7 @@ function RecordView({
   const final = terminal(goal);
   const actions = goalControls(goal, data.writable, data.nativeAvailable);
   const writable = actions.mutable;
-  const canEdit =
-    writable && !final && !goal.pendingScope && !goal.incoming && ["active", "draft", "review", "paused", "blocked"].includes(goal.state);
+  const canEdit = writable && !goal.pendingScope && !goal.incoming && goal.state !== "limited";
   const result = completion(goal);
   const steps = countSteps(goal.plan);
   const canConfirm = !goal.stale && (goal.scope.requiresCode === false || !!goal.head);
@@ -261,7 +262,7 @@ function RecordView({
           command(goal.nativeStart === "failed" ? "Retry native start" : "Start proposed goal", { kind: "start" }, true)}
         {actions.pause && command("Pause", { kind: "pause" })}
         {actions.resume && !goal.pendingScope && !goal.incoming && command("Resume", { kind: "resume" }, true)}
-        {canEdit && <Action c={c} label="Revise" disabled={busy} onPress={edit} />}
+        {canEdit && canRevise(goal) && <Action c={c} label="Revise" disabled={busy} onPress={edit} />}
         {actions.verify &&
           goal.audit?.state !== "running" &&
           goal.audit?.state !== "passed" &&
@@ -420,13 +421,11 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProp
     locked.current = true;
     setBusy(true);
     setError("");
-    const existing = action.kind === "create" || action.kind === "mode" ? null : goal;
     try {
       await cache.cancelQueries({ queryKey: key });
       const result = await change({
         agentId,
-        ...(existing ? { id: existing.id } : {}),
-        revision: existing?.revision ?? 0,
+        ...changeTarget(goal, action.kind),
         requestId: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2),
         action,
       });

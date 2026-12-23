@@ -23,6 +23,16 @@ paseo plugin install git:csteeg/paseo-goals
 - The plugin adds a tool and instructions to eligible chats. It leaves the original message intact. A native start sends a separate `/goal` command to an idle agent. There is no independent scheduler or extra model call for every message.
 - The agent reports evidence. The user can confirm or reject it. A provider finishing a task does not verify the acceptance criteria. Scope changes suggested by the agent need approval.
 
+## Checking a native start
+
+A board entry records a request. In a Codex or Claude Code chat, check its status before assuming the provider has started work.
+
+- **Native start queued** means the agent must finish the current turn. Paseo Goals waits briefly for the session to become idle.
+- **Awaiting provider** means a start is being attempted. **Start unconfirmed** means delivery is uncertain. Open the original chat and use **Refresh** in the goal details. Do not send a second `/goal`.
+- **Native active** means the provider recorded the expected goal for this session.
+- **Not started** means the plugin did not send the command. Refresh and use **Retry native start** after resolving any session or provider issue.
+- **Tracking only** means the plugin tracks criteria locally. This includes earlier local records. The plugin never upgrades them to native execution on its own.
+
 ## Progress in chat
 
 Look above the message box for the goal title and a count of confirmed criteria. On wider screens the current step or a question appears next to the title when space allows. Select the count or title to open the full goal, review evidence or change its status. An empty session shows **Goal**.
@@ -92,7 +102,7 @@ Discovery files under `PASEO_HOME/goal-link` are private to the profile. Each ac
 
 ## Compatibility and storage
 
-Requires Paseo 0.20.2 or newer. Tested on the 0.20.2 daemon using the 0.19 SDK. Native controls depend on a matching session, readable state and an advertised goal command. Codex uses a read-only local goal database. Claude Code uses the current session's local transcript. Claude pause clears its native goal and explicit resume starts it again. Other providers support local tracking only. Native command tests use simulated agents. Live model behavior still needs validation.
+Requires Paseo 0.20.2 or newer. Tested on the 0.20.2 daemon using the 0.20.2 SDK. Native controls depend on a matching session, readable state and an advertised goal command. Codex uses a read-only local goal database. Claude Code uses the current session's local transcript. Claude pause clears its native goal and explicit resume starts it again. Other providers support local tracking only. Native command tests use simulated agents. Live model behavior still needs validation.
 
 Ordinary chats work without C4. Imports, managed jobs and other integrations do not get an active tool. Avoid older plugins that also issue goal commands.
 

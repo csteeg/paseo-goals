@@ -43,17 +43,19 @@ export function sessionStatus(goal: GoalSummary, stalled = false) {
   const state = goal.state === "completed" && !goal.stale ? "Unverified" : status;
   const steps = !goal.stale && goal.steps ? `${goal.steps.done}/${goal.steps.total} steps` : "";
   const blocked = goal.state === "active" && !goal.stale && !!goal.steps?.blocked;
-  const prefix = question
-    ? "Needs input"
-    : blocked
-      ? "Step blocked"
-      : stalled
-        ? "No progress"
-        : goal.state === "active" && count
-          ? ""
-          : state;
+  const prefix = goal.nativeStart
+    ? status
+    : question
+      ? "Needs input"
+      : blocked
+        ? "Step blocked"
+        : stalled
+          ? "No progress"
+          : goal.state === "active" && goal.native && count
+            ? ""
+            : state;
   return {
-    label: [prefix, count].filter(Boolean).join(" · "),
+    label: [prefix, goal.nativeStart ? "" : count].filter(Boolean).join(" · "),
     title: [
       goal.story ? "AB#" + goal.story.id : "Goal",
       goal.title,
@@ -66,7 +68,13 @@ export function sessionStatus(goal: GoalSummary, stalled = false) {
       .filter(Boolean)
       .join(" · "),
     action: action !== status ? action : "",
-    attention: stalled || blocked || !!question || goal.stale || ["blocked", "limited", "conflict", "review"].includes(goal.state),
+    attention:
+      goal.nativeStart === "failed" ||
+      stalled ||
+      blocked ||
+      !!question ||
+      goal.stale ||
+      ["blocked", "limited", "conflict", "review"].includes(goal.state),
   };
 }
 
@@ -110,7 +118,7 @@ export function goalControls(goal: GoalSummary, writable: boolean, nativeAvailab
   const stop = writable && !final && (canControl || conflict || pending || draft);
   return {
     mutable,
-    start: canControl && draft && !goal.stale && goal.total > 0,
+    start: canControl && (nativeAvailable || !["codex", "claude"].includes(goal.provider)) && draft && !goal.stale && goal.total > 0,
     pause: canControl && goal.state === "active",
     resume:
       canControl &&

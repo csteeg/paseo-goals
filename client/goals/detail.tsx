@@ -152,7 +152,7 @@ function RecordView({
       <View style={{ gap: 5 }}>
         <Text style={muted}>
           {goal.story ? "AB#" + goal.story.id : "Personal"} · {goal.provider}
-          {!goal.native && " · Tracking only"}
+          {!goal.native && !goal.nativeStart && ["paused", "blocked", "review"].includes(goal.state) && " · Tracking only"}
           {goal.seconds != null && " · " + duration(goal.seconds)}
         </Text>
         {result ? (
@@ -223,7 +223,10 @@ function RecordView({
         <Text style={muted}>Pausing stops the current Claude run. Resuming starts the same goal again.</Text>
       )}
       <View style={row}>
-        {actions.start && !goal.pendingScope && !goal.incoming && command("Start proposed goal", { kind: "start" }, true)}
+        {actions.start &&
+          !goal.pendingScope &&
+          !goal.incoming &&
+          command(goal.nativeStart === "failed" ? "Retry native start" : "Start proposed goal", { kind: "start" }, true)}
         {actions.pause && command("Pause", { kind: "pause" })}
         {actions.resume && !goal.pendingScope && !goal.incoming && command("Resume", { kind: "resume" }, true)}
         {canEdit && <Action c={c} label="Revise" disabled={busy} onPress={edit} />}
@@ -446,6 +449,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProp
           {...controls}
           linked={!!data.linked}
           native={data.nativeAvailable}
+          nativeRequired={data.nativeRequired}
           before={editor && editor !== "new" ? editor.scope : undefined}
           changed={scopeChanged}
           cancel={() => setEditor(null)}

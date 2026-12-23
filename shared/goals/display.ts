@@ -14,7 +14,18 @@ const labels: Record<GoalSummary["state"], string> = {
   stopped: "Stopped",
 };
 
-export const goalStateLabel = (goal: GoalSummary) => (goal.stale ? "Out of date" : labels[goal.state]);
+const startLabels = {
+  queued: "Native start queued",
+  confirming: "Awaiting provider",
+  unconfirmed: "Start unconfirmed",
+  failed: "Not started",
+};
+export function goalStateLabel(goal: GoalSummary) {
+  if (goal.nativeStart) return startLabels[goal.nativeStart];
+  if (goal.stale) return "Out of date";
+  if (goal.state === "active") return goal.native ? "Native active" : "Tracking only";
+  return labels[goal.state];
+}
 export function goalProgress(goal: GoalSummary) {
   if (goal.stale || goal.total <= 0) return null;
   const confirmed = Math.min(goal.total, Math.max(0, goal.confirmed));

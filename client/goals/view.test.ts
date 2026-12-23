@@ -29,7 +29,7 @@ test("session progress distinguishes reported evidence from confirmation and ver
   assert.deepEqual(goalProgress(working), { confirmed: 1, reported: 1, total: 3 });
   assert.deepEqual(sessionStatus(working), {
     label: "1/3",
-    title: "AB#8 · Test · Active · 1/3 confirmed · 1 reported · Testen",
+    title: "AB#8 · Test · Native active · 1/3 confirmed · 1 reported · Testen",
     action: "Testen",
     attention: false,
   });
@@ -53,7 +53,7 @@ test("questions stay visible without losing the objective and never leak from st
   assert.equal(goalProgress(stale), null);
   const empty = { ...first, total: 0, confirmed: 0 };
   assert.equal(goalProgress(empty), null);
-  assert.equal(sessionStatus(empty).label, "Active");
+  assert.equal(sessionStatus(empty).label, "Native active");
 });
 
 test("the session item belongs only to interactive chats in the current host and workspace", () => {
@@ -162,4 +162,25 @@ test("Only active goals without pending questions have an inactivity deadline", 
   assert.equal(sessionStatus(active, true).label, "No progress · 2/3");
   assert.equal(sessionStatus(waiting, true).label, "Needs input · 2/3");
   assert.equal(sessionStatus({ ...active, steps: { done: 0, total: 1, partial: 0, blocked: 1 } }).label, "Step blocked · 2/3");
+});
+
+test("A queue reservation is distinct from a native acknowledgement and a tracking-only record", () => {
+  for (const [nativeStart, label] of [
+    ["queued", "Native start queued"],
+    ["confirming", "Awaiting provider"],
+    ["unconfirmed", "Start unconfirmed"],
+    ["failed", "Not started"],
+  ] as const) {
+    const goal = {
+      ...first,
+      native: false,
+      nativeStart,
+      state: nativeStart === "failed" ? ("draft" as const) : ("pending" as const),
+      stale: nativeStart === "unconfirmed",
+    };
+    assert.equal(sessionStatus(goal).label, label);
+    assert.equal(goalControls(goal, true, false).start, false);
+    assert.equal(goalControls(goal, true, true).start, nativeStart === "failed");
+  }
+  assert.equal(sessionStatus({ ...first, native: false }).label, "Tracking only · 2/3");
 });

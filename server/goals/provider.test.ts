@@ -1,3 +1,4 @@
+import { waitForIdle } from "./idle.ts";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -237,4 +238,27 @@ test("Claude clears a saved goal on pause and starts a fresh goal when explicitl
   assert.equal(retried.state, "active");
   assert.notEqual(retried.id, blocked.id);
   assert.deepEqual(host.sent, ["/goal clear", "/goal Doel", "/goal Doel"]);
+});
+
+test("Idle listeners are bounded, event driven and released on cancellation or timeout", async () => {
+  for (const abort of [true, false]) {
+    let listeners = 0,
+      reads = 0;
+    const controller = new AbortController();
+    const ref = {
+      subscribe: () => {
+        listeners++;
+        return () => listeners--;
+      },
+      refresh: async () => {
+        reads++;
+        return { agent: { id: "a", status: "running" } };
+      },
+    };
+    const waiting = waitForIdle({ agents: { ref: () => ref } } as unknown as Parameters<typeof waitForIdle>[0], "a", controller.signal, 10);
+    if (abort) controller.abort();
+    assert.equal(await waiting, false);
+    assert.equal(listeners, 0);
+    assert.equal(reads, 1);
+  }
 });

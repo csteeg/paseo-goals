@@ -24,6 +24,7 @@ export const goalSummary = z.object({
   stale: z.boolean(),
   revision: z.number(),
   native: z.boolean(),
+  nativeStart: z.enum(["queued", "confirming", "unconfirmed", "failed"]).optional(),
 });
 export const verificationMode = z.enum(["off", "basic", "independent", "strict"]);
 const percent = z.number().int().min(0).max(100).optional();

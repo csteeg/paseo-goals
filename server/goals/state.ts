@@ -40,8 +40,16 @@ export function requireGoal(condition: unknown, message = "The goal changed. Reo
   if (!condition) throw new GoalError(message);
 }
 
+// Internally native also reserves provider ownership while the command is pending.
+// The board and the agent must only see a confirmed start as native.
+export function nativeView(g: SavedGoal): Pick<GoalSummary, "native" | "nativeStart"> {
+  if (g.state === "pending" && g.pending?.kind === "create") {
+    return { native: false, nativeStart: !g.dispatched ? "queued" : g.stale ? "unconfirmed" : "confirming" };
+  }
+  return { native: g.native, nativeStart: g.state === "draft" ? g.nativeStart : undefined };
+}
 export function asSummary(g: SavedGoal): GoalSummary {
-  return { ...goalSummary.parse(g), reported: reportedCount(g.criteria) };
+  return { ...goalSummary.parse(g), ...nativeView(g), reported: reportedCount(g.criteria) };
 }
 export function createRecord(
   agentId: string,
@@ -201,11 +209,15 @@ export function submitEvidence(g: SavedGoal, a: Extract<GoalAction, { criterionI
 }
 
 export function queue(g: SavedGoal, operation: z.infer<typeof command>) {
+  g.nativeStart = undefined;
   g.prior = g.state;
   g.pending = operation;
   g.dispatched = false;
   g.state = "pending";
-  g.message = "Change queued until the session is idle.";
+  g.message =
+    operation.kind === "create"
+      ? "Waiting for the current turn to finish. The native goal command has not been sent."
+      : "Change queued until the session is idle.";
 }
 
 export function matchesBinding(g: SavedGoal, n: NativeSnapshot) {
@@ -224,7 +236,10 @@ export function observe(g: SavedGoal, n: NativeSnapshot) {
     return;
   }
   if (n.state === "unknown" || n.state === "unsupported") {
-    g.message = "Native status unknown. Check the session.";
+    g.message =
+      g.pending?.kind === "create" && g.dispatched
+        ? "Native start unconfirmed. Refresh the original session before taking action. Do not send /goal again."
+        : "Native status unknown. Check the session.";
     g.stale = true;
     return;
   }

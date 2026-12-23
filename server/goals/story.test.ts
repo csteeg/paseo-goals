@@ -524,3 +524,126 @@ test("Only the linked C4 plan contributes execution steps, including after compl
   f.deps.sources!.plan = () => null;
   assert.equal((await f.refresh()).plan.length, 2);
 });
+
+test("Claude starts once on a late idle event and never reports a queued goal as running", async (t) => {
+  const f = await fixture(t, "claude");
+  const engine = registerGoals({ addHook() {}, handle() {} } as unknown as PluginServerContext, f.deps);
+  t.after(engine.stop);
+  const original = f.p.agents.ref("a");
+  let notify: ((event: unknown) => void) | undefined;
+  let listening!: () => void;
+  const attached = new Promise<void>((resolve) => {
+    listening = resolve;
+  });
+  const snapshot = () => ({ ...f.agent, id: "a", status: f.n.busy ? "running" : "idle" });
+  Object.assign(f.p.agents, {
+    ref: () => ({
+      ...original,
+      refresh: async () => ({ agent: snapshot() }),
+      subscribe: (handler: typeof notify) => {
+        notify = handler;
+        listening();
+        return () => {
+          notify = undefined;
+        };
+      },
+    }),
+  });
+  const opening = await engine.opening(
+    {
+      agentId: "a",
+      purpose: "interactive",
+      reason: "resume",
+      labels: f.agent.labels,
+      metadata: {},
+      tools: [],
+    } as unknown as PluginSessionOpenRequest,
+    true,
+  );
+  const ctx = { agent: snapshot(), paseo: f.p, signal: new AbortController().signal } as unknown as AgentToolContext;
+  f.n.busy = true;
+  const tool = opening!.tool;
+  const created = await tool.execute(tool.input.parse({ action: start }), ctx);
+  const queued = JSON.parse(created.text!).goal;
+  assert.equal(queued.native, false);
+  assert.equal(queued.nativeActive, false);
+  assert.equal(queued.nativeStart, "queued");
+  assert.equal(engine.goals.summaries()[0]?.native, false);
+  let onActive!: () => void;
+  const active = new Promise<void>((resolve) => {
+    onActive = resolve;
+  });
+  engine.goals.listen(() => {
+    if (engine.goals.summaries()[0]?.state === "active") onActive();
+  });
+  const deadline = setTimeout(() => {
+    listening();
+    onActive();
+  }, 4000);
+  t.after(() => clearTimeout(deadline));
+  engine.ended(f.p, "a", true);
+  await attached;
+  assert.ok(notify);
+  assert.equal(f.sent.length, 0);
+  f.n.busy = false;
+  notify({ kind: "upsert", agent: snapshot() });
+  await active;
+  assert.equal(notify, undefined);
+  assert.equal(f.sent.length, 1);
+  const read = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
+  assert.equal(JSON.parse(read.text!).goal.nativeActive, true);
+  assert.equal(engine.goals.summaries()[0]?.native, true);
+  assert.equal(engine.goals.summaries()[0]?.nativeStart, undefined);
+});
+
+test("An unreadable native state leaves a proposal for a deliberate retry, never a tracking-only start", async (t) => {
+  for (const provider of ["claude", "codex"]) {
+    const f = await fixture(t, provider);
+    f.n.state = "unknown";
+    const g = await f.apply(start);
+    assert.equal(g.state, "draft");
+    assert.equal(g.native, false);
+    assert.equal(g.nativeStart, "failed");
+    f.n.state = "none";
+    await f.goals.afterTurn(f.p, "a", true);
+    assert.equal(f.sent.length, 0);
+    const retried = await f.apply({ kind: "start" });
+    assert.equal(retried.state, "active");
+    assert.equal(retried.native, true);
+    assert.equal(retried.nativeStart, undefined);
+    assert.equal(f.sent.length, 1);
+  }
+});
+
+test("Claude never replays an unconfirmed start. A later matching observation confirms it", async (t) => {
+  const f = await fixture(t, "claude");
+  const change = f.deps.change!;
+  f.deps.change = async (...args) => ({ ...(await change(...args)), state: "unknown", id: null, objective: null });
+  const g = await f.apply(start);
+  assert.equal(g.nativeStart, "unconfirmed");
+  assert.equal(g.native, false);
+  assert.equal(g.stale, true);
+  assert.equal(f.goals.summaries()[0]?.native, false);
+  await assert.rejects(f.apply({ kind: "start" }));
+  const read = await f.refresh();
+  assert.equal(read.state, "active");
+  assert.equal(read.native, true);
+  assert.equal(f.sent.length, 1);
+});
+
+test("Expired unsent Claude requests cannot launch later and recover as retryable proposals", async (t) => {
+  const f = await fixture(t, "claude");
+  f.n.busy = true;
+  await f.apply(start);
+  const generation = f.goals.queuedStart("a")!;
+  assert.ok(generation);
+  await f.goals.failStart("a", generation);
+  f.n.busy = false;
+  await f.goals.afterTurn(f.p, "a", true);
+  assert.equal(f.sent.length, 0);
+  assert.equal((await f.refresh()).nativeStart, "failed");
+  assert.equal((await f.apply({ kind: "start" })).native, true);
+  await f.goals.failStart("a", generation);
+  assert.equal((await f.refresh()).state, "active");
+  assert.equal(f.sent.length, 1);
+});

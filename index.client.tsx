@@ -111,6 +111,7 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
   const items = shown(goals, filter === "all" ? "all" : "open").filter(
     (g) =>
       filter !== "attention" ||
+      g.nativeStart === "failed" ||
       stalled.has(g.id) ||
       !!g.steps?.blocked ||
       goalQuestion(g) ||

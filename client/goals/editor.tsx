@@ -14,8 +14,10 @@ export function GoalEditor({
   changed,
   cancel,
   native,
+  nativeRequired,
   linked,
-}: { linked: boolean; changed: boolean; before?: GoalScope; cancel: () => void; native: boolean } & Controls) {
+}: { linked: boolean; changed: boolean; before?: GoalScope; cancel: () => void; native: boolean; nativeRequired?: boolean } & Controls) {
+  const propose = !native && nativeRequired;
   const [scope, setScope] = useState(before ?? initial);
   const [reason, setReason] = useState("");
   const change = (patch: Partial<GoalScope>) => setScope({ ...scope, ...patch });
@@ -25,7 +27,7 @@ export function GoalEditor({
     if (changed || !parsed.success) return;
     const updated = before
       ? await submit({ kind: "revise", scope: parsed.data, reason: reason.trim() })
-      : await submit({ kind: "create", scope: parsed.data, original: parsed.data.objective });
+      : await submit({ kind: propose ? "propose" : "create", scope: parsed.data, original: parsed.data.objective });
     if (updated) cancel();
   };
   const check = (key: "checkPr" | "requiresCode", label: string) => {
@@ -96,14 +98,18 @@ export function GoalEditor({
       {!parsed.success && <Text style={{ color: c.foregroundMuted }}>Enter a title, an outcome and text for each criterion.</Text>}
       {!before && (
         <Text style={{ color: c.foregroundMuted }}>
-          {native ? "Starting this goal may start the agent immediately." : "Tracking only. Paseo Goals will not start an execution loop."}
+          {propose
+            ? "Native status unavailable. Save a proposal and refresh before starting."
+            : native
+              ? "Starting this goal may start the agent immediately."
+              : "Tracking only. Paseo Goals will not start an execution loop."}
         </Text>
       )}
       <View style={row}>
         <Action
           c={c}
           primary
-          label={before ? "Save changes" : native ? "Start goal" : "Track goal"}
+          label={before ? "Save changes" : propose ? "Save proposal" : native ? "Start goal" : "Track goal"}
           onPress={() => void save()}
           disabled={changed || busy || !parsed.success || (!!before && (!reason.trim() || !diff.length))}
         />

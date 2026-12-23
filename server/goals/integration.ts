@@ -1,3 +1,4 @@
+import { waitForIdle } from "./idle.ts";
 import { isDeepStrictEqual } from "node:util";
 import { goalToolNames } from "../../shared/goals/routing.ts";
 import { defineAgentTool, type PluginServerContext, type PluginSessionOpenRequest } from "@getpaseo/plugin/server";
@@ -62,7 +63,9 @@ function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string) {
                 message: g.message,
                 verification: g.verification,
                 findings: g.audit?.state === "failed" ? g.audit.items : [],
-                native: g.native,
+                native: g.native && !g.stale,
+                nativeActive: g.native && !g.stale && g.state === "active",
+                nativeStart: g.nativeStart,
                 stale: g.stale,
                 scopeChange: !!g.pendingScope || !!g.incoming,
               }
@@ -86,7 +89,7 @@ async function rpc<T>(task: () => Promise<T>) {
 
 export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
   const goals = new Goals(deps);
-  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const timers = new Map<string, AbortController>();
   let closed = false;
   let c4Available = false;
   let host: Paseo | undefined;
@@ -185,7 +188,7 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
     update();
   });
   const cancel = (id: string) => {
-    clearTimeout(timers.get(id));
+    timers.get(id)?.abort();
     timers.delete(id);
   };
   const close = (id: string) => {
@@ -221,19 +224,35 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
     cancel(id);
     if (closed) return;
     // Do not await ref.send from a blocking turn hook. Wait for the daemon to publish its idle state.
+    const controller = new AbortController();
+    const { signal } = controller;
     const timer = setTimeout(() => {
-      timers.delete(id);
       void deps
         .settings()
         .then(async (settings) => {
           if (closed || settings.goalMode === "off" || settings.goalMode === "monitor") return;
           await goals.init();
-          if (!closed && goals.hasAgent(id)) await goals.afterTurn(p, id, success);
+          if (closed || signal.aborted || !goals.hasAgent(id)) return;
+          const start = goals.queuedStart(id);
+          if (start && success) {
+            const idle = await waitForIdle(p, id, signal);
+            if (signal.aborted || goals.queuedStart(id) !== start) return;
+            if (!idle) return goals.failStart(id, start);
+          }
+          try {
+            await goals.afterTurn(p, id, success);
+          } finally {
+            if (start && !signal.aborted && goals.queuedStart(id) === start) await goals.failStart(id, start);
+          }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (timers.get(id) === controller) timers.delete(id);
+        });
     }, 400);
+    signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
     timer.unref?.();
-    timers.set(id, timer);
+    timers.set(id, controller);
   }
   return {
     goals,

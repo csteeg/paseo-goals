@@ -352,7 +352,26 @@ test("G08: actual tool schemas, direct calls, session identity and reopening", a
     const tool = result!.tool;
     assert.doesNotThrow(() => z.toJSONSchema(tool.input));
     const schema = JSON.stringify(z.toJSONSchema(tool.input, { io: "input", target: "draft-7" }));
-    assert.equal(schema.match(/"objective":/g)?.length, 1);
+    assert.doesNotMatch(schema, /objective|estimateMinutes|evidenceBatch|criterionId/);
+    assert.ok(schema.length < 300);
+    // Paseo reconstructs its catalog with fromJSONSchema before the plugin validates the input.
+    const wire = z.fromJSONSchema(JSON.parse(schema));
+    const input = {
+      action: { kind: "step", step: "Build", question: null, updates: [{ id: "s", status: "doing", progress: 35 }] },
+      id: "g",
+      revision: 8,
+      requestId: "req",
+    };
+    assert.deepEqual(tool.input.parse(wire.parse(input)), input);
+    assert.throws(() =>
+      tool.input.parse(wire.parse({ ...input, action: { ...input.action, updates: [{ id: "s", status: "doing", progress: 105 }] } })),
+    );
+    const read = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
+    assert.ok(!read.isError, read.text);
+    const help = JSON.parse(read.text!).instructions;
+    assert.match(help, mode === "smart" || mode === "always" ? /kind:"create"/ : /kind:"propose"/);
+    assert.match(help, /C4 supplies/);
+    assert.doesNotMatch(help, /evidenceBatch/);
     assert.ok(!tool.input.safeParse({ action: { kind: "propose", scope } }).success);
     assert.ok(!tool.input.safeParse({ action: { kind: "revise", scope } }).success);
     assert.ok(tool.input.safeParse({ action: { kind: "revise", scope, reason: "New requirement" } }).success);
@@ -615,6 +634,7 @@ test("Claude starts once on a late idle event and never reports a queued goal as
   assert.equal(queued.native, false);
   assert.equal(queued.nativeActive, false);
   assert.equal(queued.nativeStart, "queued");
+  assert.match(JSON.parse(created.text!).instructions, /End this turn immediately/);
   assert.equal(engine.goals.summaries()[0]?.native, false);
   let onActive!: () => void;
   const active = new Promise<void>((resolve) => {
@@ -639,6 +659,9 @@ test("Claude starts once on a late idle event and never reports a queued goal as
   assert.equal(f.sent.length, 1);
   const read = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
   assert.equal(JSON.parse(read.text!).goal.nativeActive, true);
+  assert.match(JSON.parse(read.text!).instructions, /evidenceBatch/);
+  assert.match(JSON.parse(read.text!).instructions, /c4_progress/);
+  assert.doesNotMatch(JSON.parse(read.text!).instructions, /estimateMinutes/);
   assert.equal(engine.goals.summaries()[0]?.native, true);
   assert.equal(engine.goals.summaries()[0]?.nativeStart, undefined);
 });

@@ -747,9 +747,49 @@ async function interactiveTool(t: TestContext) {
   return { send, engine, f, tool, prompt };
 }
 
+test("Smart loads guidance on demand without changing goals or prompting on every update", async (t) => {
+  const { send, tool, prompt, engine, f } = await interactiveTool(t);
+  assert.match(prompt, /testable multi-step work/);
+  assert.match(tool.description, /action\.kind=read/);
+  assert.doesNotMatch(prompt, /evidenceBatch|estimateMinutes|criteria|requiresCode/);
+  assert.ok(prompt.length < 150);
+  assert.equal(engine.goals.summaries().length, 0);
+  const empty = await send({ kind: "read" });
+  assert.equal(empty.goal, null);
+  assert.match(empty.instructions, /kind:"create"/);
+  assert.doesNotMatch(empty.instructions, /c4_progress|C4|evidenceBatch/);
+  const active = await send(start);
+  assert.match(active.instructions, /evidenceBatch/);
+  assert.match(active.instructions, /estimateMinutes/);
+  assert.doesNotMatch(active.instructions, /c4_progress/);
+  const step = await send({ kind: "step", step: "Collecting sources", question: null });
+  assert.equal(step.instructions, undefined);
+  const refresh = await send({ kind: "read" });
+  assert.equal(refresh.instructions, undefined);
+  assert.equal(refresh.goal.step, "Collecting sources");
+  const ctx = { agent: f.agent, paseo: f.host, signal: new AbortController().signal } as unknown as Parameters<typeof tool.execute>[1];
+  const recover = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
+  assert.match(JSON.parse(recover.text!).instructions, /evidenceBatch/);
+  assert.equal(JSON.parse(recover.text!).goal.revision, step.goal.revision);
+  await send({ kind: "pause" });
+  const paused = await send({ kind: "read" });
+  assert.match(paused.instructions, /resume/);
+  const stopped = await engine.goals.change(f.host, {
+    agentId: "test",
+    id: paused.goal.id,
+    revision: paused.goal.revision,
+    requestId: randomUUID(),
+    action: { kind: "stop" },
+  });
+  const after = await send({ kind: "read" });
+  assert.equal(after.goal.state, stopped.goal!.state);
+  assert.match(after.instructions, /kind:"create"/);
+  assert.doesNotMatch(after.instructions, /evidenceBatch/);
+});
+
 test("compact writes retain the latest revision and a full read restores details", async (t) => {
   const { send, engine, tool, prompt } = await interactiveTool(t);
-  assert.match(prompt, /Skip paseo_goal for simple questions/);
+  assert.match(prompt, /Skip unrelated questions/);
   const created = (await send({ ...start, scope: { ...start.scope, criteria: ["Compare both", "Cite sources"] } })).goal;
   assert.equal(created.scope, undefined);
   assert.equal(created.criteria.length, 2);

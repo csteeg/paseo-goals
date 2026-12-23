@@ -91,7 +91,11 @@ Use `question: null` for progress updates without a new question. This preserves
 
 ### Reducing chat context
 
-Simple questions unrelated to a goal need no tool call. Use `read` when the current goal is unknown or stale. After a successful change, reuse the returned goal ID and revision. Creation also returns the criterion IDs and their text and source. Subsequent changes return a compact status with any warnings and pending decisions. A full `read` and the board still show the plan and evidence.
+At session open the plugin registers a short trigger and a small tool definition. Simple questions unrelated to a goal need no tool call. The agent starts goal work with `{"action":{"kind":"read"}}`. The response explains how to start or propose a goal, work on the existing goal or wait for the user. C4 sessions get instructions for the linked story plan. The plugin checks the full input schema and permissions on every call.
+
+Use a bare `read` to recover instructions after context compaction. A refresh with the current active goal ID and revision skips repeated instructions. A finished goal no longer returns work instructions. Earlier tool results can remain in conversation history until the provider compacts it. This uses the existing tool responses and never reloads a running session or polls the model.
+
+Use `read` when the current goal is unknown or stale. After a successful change, reuse the returned goal ID and revision. Creation also returns the criterion IDs and their text and source. Subsequent changes return a compact status with any warnings and pending decisions. A full `read` and the board still show the plan and evidence.
 
 For a personal plan, send only changed steps by ID at each milestone. For example, the following action completes the comparison and starts writing.
 

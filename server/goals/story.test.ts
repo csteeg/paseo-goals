@@ -113,8 +113,12 @@ test("G02/06/09: collect evidence, reload, propose scope changes and approve exp
   const first = g.criteria[0]!.id;
   const reported = await f.apply({ kind: "evidence", criterionId: first, note: "Tests groen" });
   assert.equal(reported.confirmed, 0);
+  assert.equal(f.goals.summaries()[0]?.reported, 1);
+  assert.ok(!("criteria" in f.goals.summaries()[0]!));
   const accepted = await f.apply({ kind: "confirm", criterionId: first, note: "Resultaat gecontroleerd" });
   assert.equal(accepted.confirmed, 1);
+  assert.equal(f.goals.summaries()[0]?.reported, 0);
+  assert.equal(f.goals.summaries()[0]?.confirmed, 1);
   const nonce = f.goals.opened("a", false);
   const proposal = await f.goals.change(
     f.p,

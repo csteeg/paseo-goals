@@ -1,35 +1,19 @@
-import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import {
-  useAgents,
-  useComposer,
+  useAgent,
   useSettings,
   type PluginClientContext,
-  type PluginButtonRegistration,
-  type PluginButtonContentProps,
-  type PluginComposerItemProps,
+  type PluginComposerPillItemProps,
+  type PluginComposerPillPopoverProps,
 } from "@getpaseo/plugin/client";
-import { ScrollView } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef } from "react";
-import { storySession } from "../../shared/goals/story-session.ts";
-import { personalSession } from "../../shared/goals/routing.ts";
+import { ComposerPill, ScrollView } from "@getpaseo/plugin/client/ui";
+import { Pressable, Text, View } from "react-native";
 import { preferences } from "../../shared/settings.ts";
-
 import { GoalPanel } from "./detail.tsx";
+import { ProgressBar } from "./progress.tsx";
 import { useGoalFeed } from "./use-goals.ts";
-import { goalQuestion } from "../../shared/goals/display.ts";
-import { forAgent, pill } from "./view.ts";
+import { forAgent, sessionKind, sessionStatus } from "./view.ts";
 
-const eligible = (linked: boolean) => ({
-  where: (agent: PluginAgentSnapshot) =>
-    !agent.background &&
-    !agent.parentAgentId &&
-    agent.status !== "closed" &&
-    (personalSession(agent.labels, agent.metadata) || (linked && storySession(agent.labels, agent.metadata))),
-  groupBy: (agent: PluginAgentSnapshot) => agent.workspaceId,
-});
-
-function Content(props: PluginButtonContentProps) {
-  if (props.context !== "agent") return null;
+function Content(props: PluginComposerPillPopoverProps) {
   return (
     <ScrollView
       keyboardShouldPersistTaps="handled"
@@ -47,50 +31,45 @@ function Content(props: PluginButtonContentProps) {
   );
 }
 
-/** Bind only to a mounted chat composer. Drafts have no agent identity yet. */
-function Binding({ host, client }: PluginComposerItemProps & { client: PluginClientContext }) {
-  const composer = useComposer();
+function SessionGoal({ host, agentId, theme, layout, openPopover, story }: PluginComposerPillItemProps & { story: boolean }) {
   const { goals, c4Available } = useGoalFeed(host.id);
-  const groups = useAgents(eligible(c4Available));
-  const registration = useRef<PluginButtonRegistration | null>(null);
-  const known = useRef<string | null>(null);
-  const matches = (id: string) => client.composers({ agentId: id }).includes(composer);
-  const cached =
-    known.current && matches(known.current) && groups.some((g) => g.items.some((a) => a.hostId === host.id && a.id === known.current))
-      ? known.current
-      : null;
-  const group = groups.find((g) => g.items.some((item) => item.hostId === host.id && (cached ? item.id === cached : matches(item.id))));
-  const agentId = cached ?? group?.items.find((item) => item.hostId === host.id && matches(item.id))?.id;
-  const workspaceId = group?.key;
-  const goal = agentId ? forAgent(goals, agentId) : undefined;
-  const label = pill(goal);
-  useEffect(() => {
-    if (!agentId || !workspaceId) return;
-    known.current = agentId;
-    const button = client.addComposerPill({
-      id: "paseo-goal-" + agentId,
-      workspaceId,
-      agentId,
-      button: { title: "Paseo Goal", icon: "Target", behavior: { kind: "popover", Content } },
-    });
-    registration.current = button;
-    return () => {
-      button.remove();
-      registration.current = null;
-      known.current = null;
-    };
-  }, [agentId, workspaceId]);
-  useEffect(() => {
-    registration.current?.update({ label, title: goal ? goalQuestion(goal) || goal.title : "Paseo Goal" });
-  }, [agentId, workspaceId, label, goal?.question, goal?.title, goal?.state, goal?.stale]);
-  return null;
+  if (story && !c4Available) return null;
+  const goal = forAgent(goals, agentId);
+  const open = () => openPopover(Content);
+  if (!goal) return <ComposerPill icon="Target" label="Goal" title="Paseo Goal" onPress={open} />;
+
+  const c = theme.colors;
+  const { label, title, action, attention } = sessionStatus(goal);
+  // Paseo caps the native pill at 160 px. Give the objective its own space beside the counter.
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+      <ComposerPill icon={attention ? "CircleAlert" : "Target"} label={label} title={title} onPress={open} />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={title}
+        onPress={open}
+        style={{ minWidth: 80, maxWidth: layout.compact ? 168 : 340, paddingVertical: 4, paddingHorizontal: 2, gap: 3 }}
+      >
+        <Text numberOfLines={1} style={{ color: c.foreground, fontWeight: "600", fontSize: 13 }}>
+          {goal.story && !layout.compact && <Text style={{ color: c.foregroundMuted }}>AB#{goal.story.id} · </Text>}
+          {goal.title}
+          {!!action && !layout.compact && (
+            <Text style={{ color: attention ? c.statusWarning : c.foregroundMuted, fontWeight: "400" }}> · {action}</Text>
+          )}
+        </Text>
+        <ProgressBar goal={goal} c={c} />
+      </Pressable>
+    </View>
+  );
 }
+
+function GoalComposer(props: PluginComposerPillItemProps) {
+  const settings = useSettings(preferences);
+  const kind = useAgent(props.agentId, (agent) => sessionKind(agent, props.host.id, props.workspaceId));
+  if (!kind || settings.status !== "ready" || settings.values.goalMode === "off") return null;
+  return <SessionGoal {...props} story={kind === "story"} />;
+}
+
 export function addGoalComposer(client: PluginClientContext) {
-  function GoalComposer(props: PluginComposerItemProps) {
-    const settings = useSettings(preferences);
-    const composer = useComposer();
-    if (composer.context !== "agent" || settings.status !== "ready" || settings.values.goalMode === "off") return null;
-    return <Binding {...props} client={client} />;
-  }
-  return client.addComposerItem({ id: "paseo-goals", Component: GoalComposer });
+  return client.addComposerPillItem({ id: "paseo-goals", title: "Paseo Goal", Component: GoalComposer });
 }

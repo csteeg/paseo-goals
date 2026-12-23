@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { goalProgress, goalCountLabel } from "../../shared/goals/display.ts";
 import type { GoalScope, GoalSummary } from "../../shared/goals/model.ts";
-import { criteriaDiff, forAgent, goalControls, pill, released, scopeDiff, shown } from "./view.ts";
+import { criteriaDiff, forAgent, goalControls, sessionStatus, sessionKind, released, scopeDiff, shown } from "./view.ts";
 
 const first: GoalSummary = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -22,12 +23,63 @@ const first: GoalSummary = {
   native: true,
 };
 
-test("a live question takes precedence, a stale label never asks an old question", () => {
-  assert.equal(pill(undefined), "Goal");
-  assert.equal(pill(first), "AB#8 · 2/3 confirmed · Testen");
-  const waiting = { ...first, question: "🚀".repeat(60) };
-  assert.equal(pill(waiting), "🚀".repeat(45) + "…");
-  assert.equal(pill({ ...waiting, stale: true }), "AB#8 · Out of date");
+test("session progress distinguishes reported evidence from confirmation and verification", () => {
+  const working = { ...first, confirmed: 1, reported: 1 };
+  assert.deepEqual(goalProgress(working), { confirmed: 1, reported: 1, total: 3 });
+  assert.deepEqual(sessionStatus(working), {
+    label: "1/3",
+    title: "AB#8 · Test · Active · 1/3 confirmed · 1 reported · Testen",
+    action: "Testen",
+    attention: false,
+  });
+  assert.equal(sessionStatus({ ...first, state: "review", confirmed: 3 }).label, "Needs review · 3/3");
+  assert.equal(sessionStatus({ ...first, state: "completed" }).label, "Unverified · 2/3");
+  assert.equal(sessionStatus({ ...first, state: "verified", confirmed: 3 }).label, "Verified · 3/3");
+  assert.equal(goalCountLabel(first), "2/3 confirmed");
+  assert.deepEqual(goalProgress({ ...working, reported: 8 }), { confirmed: 1, reported: 2, total: 3 });
+});
+
+test("questions stay visible without losing the objective and never leak from stale or paused goals", () => {
+  const waiting = { ...first, title: "🚀".repeat(60), story: null, question: "Ship today?" };
+  const display = sessionStatus(waiting);
+  assert.equal(display.label, "Needs input · 2/3");
+  assert.equal(display.action, waiting.question);
+  assert.ok(display.title.includes(waiting.title));
+  assert.ok(display.attention);
+  assert.equal(sessionStatus({ ...waiting, state: "paused" }).action, "");
+  const stale = { ...waiting, stale: true };
+  assert.equal(sessionStatus(stale).title, "Goal · " + waiting.title + " · Out of date");
+  assert.equal(goalProgress(stale), null);
+  const empty = { ...first, total: 0, confirmed: 0 };
+  assert.equal(goalProgress(empty), null);
+  assert.equal(sessionStatus(empty).label, "Active");
+});
+
+test("the session item belongs only to interactive chats in the current host and workspace", () => {
+  const agent = {
+    hostId: "h",
+    workspaceId: "w",
+    labels: {},
+    metadata: {},
+    background: false,
+    parentAgentId: null,
+    status: "idle" as const,
+  };
+  const story = { ...agent, labels: { "c4-target": "AB#8" } };
+  assert.equal(sessionKind(agent, "h", "w"), "personal");
+  assert.equal(sessionKind(story, "h", "w"), "story");
+  const excluded: Parameters<typeof sessionKind>[0][] = [
+    { ...agent, hostId: "x" },
+    { ...agent, workspaceId: "x" },
+    { ...agent, background: true },
+    { ...agent, parentAgentId: "parent" },
+    { ...agent, status: "closed" as const },
+    { ...story, metadata: { "c4.review": true } },
+    { ...agent, metadata: { "goals.managed": true } },
+  ];
+  for (const other of excluded) {
+    assert.equal(sessionKind(other, "h", "w"), null);
+  }
 });
 
 test("session and overview retain loose goals and prefer open goals to newer history", () => {

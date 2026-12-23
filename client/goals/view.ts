@@ -1,4 +1,7 @@
-import { goalActionLabel, goalCountLabel, goalQuestion, goalStateLabel } from "../../shared/goals/display.ts";
+import type { PluginAgentSnapshot } from "@getpaseo/plugin";
+import { storySession } from "../../shared/goals/story-session.ts";
+import { personalSession } from "../../shared/goals/routing.ts";
+import { goalActionLabel, goalCountLabel, goalProgress, goalQuestion, goalStateLabel } from "../../shared/goals/display.ts";
 import type { GoalScope, GoalSummary } from "../../shared/goals/model.ts";
 
 export function terminal(goal: GoalSummary) {
@@ -22,15 +25,31 @@ export function forAgent(goals: GoalSummary[], agentId: string) {
   return shown(matches, "open")[0] ?? shown(matches, "all")[0];
 }
 
-export function pill(goal: GoalSummary | undefined) {
-  if (!goal) return "Goal";
+type Session = Pick<PluginAgentSnapshot, "hostId" | "workspaceId" | "background" | "parentAgentId" | "status" | "labels" | "metadata">;
+
+export function sessionKind(agent: Session, hostId: string, workspaceId: string) {
+  if (agent.hostId !== hostId || agent.workspaceId !== workspaceId || agent.background || agent.parentAgentId || agent.status === "closed")
+    return null;
+  if (personalSession(agent.labels, agent.metadata)) return "personal";
+  return storySession(agent.labels, agent.metadata) ? "story" : null;
+}
+
+export function sessionStatus(goal: GoalSummary) {
+  const status = goalStateLabel(goal);
   const question = goalQuestion(goal);
-  const title = goal.story ? "AB#" + goal.story.id : "Goal";
-  const status = goal.total && !goal.stale ? goalCountLabel(goal) : goalStateLabel(goal);
   const action = goalActionLabel(goal);
-  const text = question ?? [title, status, ...(action === status ? [] : [action])].join(" · ");
-  const chars = Array.from(text);
-  return chars.length > 46 ? chars.slice(0, 45).join("") + "…" : text;
+  const progress = goalProgress(goal);
+  const count = progress ? `${progress.confirmed}/${progress.total}` : "";
+  const state = goal.state === "completed" && !goal.stale ? "Unverified" : status;
+  const prefix = question ? "Needs input" : goal.state === "active" && count ? "" : state;
+  return {
+    label: [prefix, count].filter(Boolean).join(" · "),
+    title: [goal.story ? "AB#" + goal.story.id : "Goal", goal.title, status, goalCountLabel(goal), action !== status && action]
+      .filter(Boolean)
+      .join(" · "),
+    action: action !== status ? action : "",
+    attention: !!question || goal.stale || ["blocked", "limited", "conflict", "review"].includes(goal.state),
+  };
 }
 
 /** Account for duplicates and reordering without suggesting unchanged criteria have disappeared. */

@@ -25,7 +25,9 @@ export const goalSummary = z.object({
   revision: z.number(),
   native: z.boolean(),
 });
-export type GoalSummary = z.infer<typeof goalSummary>;
+// Only the live client feed needs this count. Keep storage and the C4 contract unchanged.
+export const liveGoal = goalSummary.extend({ reported: z.number().int().nonnegative().optional() });
+export type GoalSummary = z.infer<typeof liveGoal>;
 export const goalScope = z.object({
   title: text(160),
   objective: text(1800),
@@ -45,6 +47,7 @@ export const criterion = z.object({
   head: z.string().nullable(),
 });
 export type Criterion = z.infer<typeof criterion>;
+export const reportedCount = (items: Criterion[]) => items.filter((item) => item.status === "reported").length;
 export const goalVersion = z.object({
   at: z.string(),
   actor: z.enum(["agent", "user", "provider"]),

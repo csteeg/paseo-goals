@@ -1,6 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { goalDetail, goalSummary, type Criterion, type GoalAction, type GoalScope, type GoalSummary } from "../../shared/goals/model.ts";
+import {
+  goalDetail,
+  goalSummary,
+  reportedCount,
+  type Criterion,
+  type GoalAction,
+  type GoalScope,
+  type GoalSummary,
+} from "../../shared/goals/model.ts";
 import type { NativeSnapshot } from "./provider.ts";
 import type { CheckResult, StorySource } from "./ports.ts";
 import { toolName } from "./policy.ts";
@@ -33,7 +41,7 @@ export function requireGoal(condition: unknown, message = "The goal changed. Reo
 }
 
 export function asSummary(g: SavedGoal): GoalSummary {
-  return goalSummary.parse(g);
+  return { ...goalSummary.parse(g), reported: reportedCount(g.criteria) };
 }
 export function createRecord(
   agentId: string,

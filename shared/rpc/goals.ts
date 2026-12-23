@@ -1,6 +1,6 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
-import { goalSummary, goalDetail, goalAction, goalMode } from "../goals/model.ts";
+import { liveGoal, goalDetail, goalAction, goalMode } from "../goals/model.ts";
 const agentId = z.string().min(1).max(200);
 const goalRequest = z.object({ agentId, id: z.string().min(1).max(200).optional() });
 export const goalResponse = z.object({
@@ -22,5 +22,5 @@ export const goalChange = defineRpc({
 export const goalsWatch = defineSubscription({
   name: "goals.watch",
   input: z.object({}),
-  event: z.object({ goals: z.array(goalSummary), c4Available: z.boolean().optional() }),
+  event: z.object({ goals: z.array(liveGoal), c4Available: z.boolean().optional() }),
 });

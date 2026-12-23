@@ -23,9 +23,15 @@ paseo plugin install git:csteeg/paseo-goals
 - The plugin adds a tool and instructions to eligible chats. It leaves the original message intact. A native start sends a separate `/goal` command to an idle agent. There is no independent scheduler or extra model call for every message.
 - The agent reports evidence. The user can confirm or reject it. A provider finishing a task does not verify the acceptance criteria. Scope changes suggested by the agent need approval.
 
+## Progress in chat
+
+Look above the message box for the goal title and a count of confirmed criteria. On wider screens the current step or a question appears next to the title when space allows. Select the count or title to open the full goal, review evidence or change its status. An empty session shows **Goal**.
+
+The bar uses solid color for confirmed criteria and a lighter segment for evidence reported by the agent that still needs a check. The bar tracks criteria. The remaining work may take more or less time than the completed work. **3/3** can still need review. Only **Verified** means verification passed. An out-of-date goal or a goal without criteria has no bar.
+
 ## How the board updates
 
-The board subscribes to saved goals on the selected host. Creating or updating a goal with the Goal button or `paseo_goal` pushes a new snapshot. The plugin loads its own records once and shares the snapshot across subscribers. It does not scan all chats. A standalone `/goal` command outside this plugin can be visible in the original chat without becoming a board entry. Provider state is checked after a turn and when the goal is opened or refreshed.
+The board and visible chat tabs subscribe to the same live feed of saved goals on the selected host. Each tab uses Paseo's agent ID directly. Creating or updating a goal with the Goal button or `paseo_goal` pushes a new snapshot. The plugin loads its own records once and shares the snapshot across subscribers. It does not scan all chats. A standalone `/goal` command outside this plugin can be visible in the original chat without becoming a board entry. Provider state is checked after a turn and when the goal is opened or refreshed.
 
 The interface and built-in instructions are in English. Requests, story content, existing evidence and agent messages keep their original language.
 

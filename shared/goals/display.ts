@@ -15,8 +15,19 @@ const labels: Record<GoalSummary["state"], string> = {
 };
 
 export const goalStateLabel = (goal: GoalSummary) => (goal.stale ? "Out of date" : labels[goal.state]);
-export const goalCountLabel = (goal: GoalSummary) =>
-  goal.total > 0 ? `${goal.confirmed}/${goal.total} confirmed` : "No required criteria";
+export function goalProgress(goal: GoalSummary) {
+  if (goal.stale || goal.total <= 0) return null;
+  const confirmed = Math.min(goal.total, Math.max(0, goal.confirmed));
+  const reported = Math.min(goal.total - confirmed, Math.max(0, goal.reported ?? 0));
+  return { confirmed, reported, total: goal.total };
+}
+
+export function goalCountLabel(goal: GoalSummary) {
+  const progress = goalProgress(goal);
+  if (!progress) return goal.stale ? "" : "No required criteria";
+  const { confirmed, total, reported } = progress;
+  return `${confirmed}/${total} confirmed` + (reported ? ` · ${reported} reported` : "");
+}
 
 /** Only an actionable request, never a quota or old prompt, asks the developer for input. */
 export const goalQuestion = (goal: GoalSummary) =>

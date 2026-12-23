@@ -16,7 +16,8 @@ import { addGoalComposer } from "./client/goals/composer.tsx";
 import { useGoals } from "./client/goals/use-goals.ts";
 import { GoalPanel } from "./client/goals/detail.tsx";
 import { shown } from "./client/goals/view.ts";
-import { goalStateLabel, goalCountLabel, goalActionLabel, goalQuestion } from "./shared/goals/display.ts";
+import { GoalProgress } from "./client/goals/progress.tsx";
+import { goalStateLabel, goalActionLabel, goalQuestion } from "./shared/goals/display.ts";
 
 function Settings({ theme }: PluginSurfaceProps) {
   const settings = useSettings(preferences);
@@ -183,9 +184,7 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
                 {g.provider} · {new Date(g.updatedAt).toLocaleString("en-GB")}
               </Text>
               <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "600" }}>{g.title}</Text>
-              <Text style={{ color: g.state === "verified" && !g.stale ? c.statusSuccess : c.foreground }}>
-                {goalStateLabel(g)} · {goalCountLabel(g)}
-              </Text>
+              <GoalProgress c={c} goal={g} />
               {goalActionLabel(g) !== goalStateLabel(g) && (
                 <Text style={{ color: goalQuestion(g) ? c.statusWarning : c.foregroundMuted }}>{goalActionLabel(g)}</Text>
               )}

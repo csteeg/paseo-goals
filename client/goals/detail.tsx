@@ -5,7 +5,9 @@ import { useState, useRef, useEffect } from "react";
 import { Text, View } from "react-native";
 import { preferences } from "../../shared/settings.ts";
 import { goalRead, goalChange, type GoalResponse } from "../../shared/rpc/goals.ts";
-import { goalStateLabel, goalCountLabel, goalQuestion } from "../../shared/goals/display.ts";
+import { GoalProgress } from "./progress.tsx";
+import { reportedCount } from "../../shared/goals/model.ts";
+import { goalQuestion } from "../../shared/goals/display.ts";
 import type { Criterion, GoalAction, GoalDetail as Detail, GoalMode } from "../../shared/goals/model.ts";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 type Palette = PluginSurfaceProps["theme"]["colors"];
@@ -154,9 +156,7 @@ function RecordView({
         <Text accessibilityRole="header" selectable style={{ ...heading, fontSize: 18 }}>
           {goal.title}
         </Text>
-        <Text style={{ ...heading, color: goal.stale ? c.statusWarning : goal.state === "verified" ? c.statusSuccess : c.foreground }}>
-          {goalStateLabel(goal)} · {goalCountLabel(goal)}
-        </Text>
+        <GoalProgress c={c} goal={{ ...goal, reported: reportedCount(goal.criteria) }} />
         <Text style={muted}>
           {goal.stale ? "Last known status" : "Updated"} · {date(goal.updatedAt)}
         </Text>
@@ -166,7 +166,7 @@ function RecordView({
           Waiting for you · {question}
         </Text>
       )}
-      {!!goal.step && !final && <Text style={{ color: c.foregroundMuted }}>{goal.step}</Text>}
+      {!!goal.step && !goal.stale && !final && <Text style={{ color: c.foregroundMuted }}>{goal.step}</Text>}
       {!!goal.message && goal.message !== data.message && <Text style={{ color: c.statusWarning }}>{goal.message}</Text>}
       <Text selectable style={{ color: c.foreground }}>
         {goal.scope.objective}

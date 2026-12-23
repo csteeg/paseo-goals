@@ -117,12 +117,15 @@ export function nativeObjective(g: SavedGoal) {
 
 function criteriaFor(g: SavedGoal) {
   const result: Criterion[] = [];
+  const used = new Set<string>();
   function add(text: string, source: Criterion["source"]) {
-    const found = g.criteria.find((c) => c.text === text && c.source === source);
+    const found = g.criteria.find((c) => c.text === text && c.source === source && !used.has(c.id));
+    if (found) used.add(found.id);
     result.push(found ?? { id: randomUUID(), text, source, status: "open", note: "", at: "", head: null });
   }
-  for (const item of g.storyCriteria) add(item, "story");
-  for (const item of new Set(g.scope.criteria)) if (!g.storyCriteria.includes(item)) add(item, "user");
+  const story = g.storyCriteria.map((item) => item.trim());
+  for (const item of story) add(item, "story");
+  for (const item of new Set(g.scope.criteria)) if (!story.includes(item)) add(item, "user");
   if (g.scope.checkPr) add("All reported PR checks passed for the current commit.", "ci");
   g.criteria = result;
 }

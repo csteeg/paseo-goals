@@ -224,6 +224,26 @@ test("G14: PR evidence checks linked head and checkout, regresses on new code ev
   f.facts.head = null;
   assert.equal((await f.refresh()).confirmed, 0);
 });
+test("Repeated story criteria keep distinct evidence and stable IDs across refresh and reload", async (t) => {
+  const f = await fixture(t, "local");
+  f.agent.labels["c4-target"] = "AB#7";
+  f.facts.source.criteria = ["Eis", "Eis", " Extra "];
+  const goal = await f.apply({ ...start, scope: { ...scope, criteria: ["Extra"] } });
+  const ids = goal.criteria.map((c) => c.id);
+  assert.equal(goal.total, 3);
+  assert.equal(new Set(ids).size, 3);
+  const refreshed = await f.refresh();
+  assert.deepEqual(
+    refreshed.criteria.map((c) => c.id),
+    ids,
+  );
+  assert.equal(refreshed.revision, goal.revision);
+  const confirmed = await f.apply({ kind: "confirm", criterionId: ids[1]!, note: "Checked the second occurrence" });
+  assert.equal(confirmed.confirmed, 1);
+  const restored = (await new Goals(f.deps).read(f.p, "a")).goal!;
+  assert.deepEqual(restored.criteria, confirmed.criteria);
+  assert.equal(restored.criteria[0]!.status, "open");
+});
 test("G14: never accept a newer criterion than the one shown to the user", async (t) => {
   const f = await fixture(t);
   f.agent.labels["c4-target"] = "AB#7";

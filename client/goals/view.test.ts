@@ -1,4 +1,4 @@
-import { attention } from "../../shared/goals/activity.ts";
+import { attention, countSteps } from "../../shared/goals/activity.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -28,32 +28,40 @@ test("session progress distinguishes reported evidence from confirmation and ver
   const working = { ...first, confirmed: 1, reported: 1 };
   assert.deepEqual(goalProgress(working), { confirmed: 1, reported: 1, total: 3 });
   assert.deepEqual(sessionStatus(working), {
-    label: "1/3",
-    title: "AB#8 · Test · Native active · 1/3 confirmed · 1 reported · Testen",
-    action: "Testen",
-    attention: false,
+    label: "33%",
+    title: "Goal · Native active · 33% of criteria confirmed",
   });
-  assert.equal(sessionStatus({ ...first, state: "review", confirmed: 3 }).label, "Needs review · 3/3");
-  assert.equal(sessionStatus({ ...first, state: "completed" }).label, "Unverified · 2/3");
-  assert.equal(sessionStatus({ ...first, state: "verified", confirmed: 3 }).label, "Verified · 3/3");
+  assert.equal(sessionStatus({ ...working, confirmed: 0 }).label, "0%");
+  assert.equal(sessionStatus({ ...first, state: "review", confirmed: 3 }).title, "Goal · Needs review · 100% of criteria confirmed");
+  assert.match(sessionStatus({ ...first, state: "completed" }).title, /without verification/);
+  assert.deepEqual(sessionStatus({ ...first, state: "verified", confirmed: 3 }), { label: "100%", title: "Goal · Verified · 100%" });
   assert.equal(goalCountLabel(first), "2/3 confirmed");
   assert.deepEqual(goalProgress({ ...working, reported: 8 }), { confirmed: 1, reported: 2, total: 3 });
 });
 
-test("questions stay visible without losing the objective and never leak from stale or paused goals", () => {
+test("the session flag uses partial steps before criteria and never rounds an unfinished plan to 100%", () => {
+  const steps = countSteps([{ status: "done" }, { status: "doing", progress: 50 }, { status: "todo" }]);
+  assert.deepEqual(sessionStatus({ ...first, steps }), { label: "50%", title: "Goal · Native active · 50% of execution plan" });
+  assert.equal(sessionStatus({ ...first, steps: countSteps([{ status: "todo" }]) }).label, "0%");
+  const almost = countSteps([{ status: "done" }, { status: "blocked", progress: 99 }]);
+  assert.equal(sessionStatus({ ...first, steps: almost }).label, "99% !");
+  assert.equal(sessionStatus({ ...first, steps: countSteps([{ status: "done" }]) }).label, "100%");
+  assert.equal(sessionStatus({ ...first, steps, state: "verified" }).label, "100%");
+  for (const state of ["pending", "draft", "conflict", "stopped"] as const) {
+    assert.equal(sessionStatus({ ...first, steps, state }).label, state === "pending" ? "…" : "—");
+  }
+});
+
+test("a question has a compact marker and long text stays inside the panel", () => {
   const waiting = { ...first, title: "🚀".repeat(60), story: null, question: "Ship today?" };
-  const display = sessionStatus(waiting);
-  assert.equal(display.label, "Needs input · 2/3");
-  assert.equal(display.action, waiting.question);
-  assert.ok(display.title.includes(waiting.title));
-  assert.ok(display.attention);
-  assert.equal(sessionStatus({ ...waiting, state: "paused" }).action, "");
-  const stale = { ...waiting, stale: true };
-  assert.equal(sessionStatus(stale).title, "Goal · " + waiting.title + " · Out of date");
+  assert.deepEqual(sessionStatus(waiting), { label: "67% ?", title: "Goal · Native active · Needs input · 67% of criteria confirmed" });
+  assert.equal(sessionStatus({ ...waiting, state: "paused" }).label, "67%");
+  const stale = { ...waiting, provider: "claude", stale: true, steps: countSteps([{ status: "done" }]) };
+  assert.deepEqual(sessionStatus(stale), { label: "—", title: "Goal · Out of date" });
   assert.equal(goalProgress(stale), null);
   const empty = { ...first, total: 0, confirmed: 0 };
   assert.equal(goalProgress(empty), null);
-  assert.equal(sessionStatus(empty).label, "Native active");
+  assert.equal(sessionStatus(empty).label, "—");
 });
 
 test("the session item belongs only to interactive chats in the current host and workspace", () => {
@@ -159,9 +167,10 @@ test("Only active goals without pending questions have an inactivity deadline", 
   assert.ok(attention([active], 30, due).stalled.has(active.id));
   assert.equal(attention([active], 0, due).next, Infinity);
   assert.equal(attention([active], 0, due).stalled.size, 0);
-  assert.equal(sessionStatus(active, true).label, "No progress · 2/3");
-  assert.equal(sessionStatus(waiting, true).label, "Needs input · 2/3");
-  assert.equal(sessionStatus({ ...active, steps: { done: 0, total: 1, partial: 0, blocked: 1 } }).label, "Step blocked · 2/3");
+  assert.equal(sessionStatus(active, true).label, "67% !");
+  assert.match(sessionStatus(active, true).title, /No recent progress/);
+  assert.equal(sessionStatus(waiting, true).label, "67% ?");
+  assert.equal(sessionStatus({ ...active, steps: { done: 0, total: 1, partial: 0, blocked: 1 } }).label, "0% !");
 });
 
 test("A queue reservation is distinct from a native acknowledgement and a tracking-only record", () => {
@@ -178,9 +187,10 @@ test("A queue reservation is distinct from a native acknowledgement and a tracki
       state: nativeStart === "failed" ? ("draft" as const) : ("pending" as const),
       stale: nativeStart === "unconfirmed",
     };
-    assert.equal(sessionStatus(goal).label, label);
+    assert.equal(sessionStatus(goal).title, "Goal · " + label);
+    assert.equal(sessionStatus(goal).label, nativeStart === "queued" || nativeStart === "confirming" ? "…" : "—");
     assert.equal(goalControls(goal, true, false).start, false);
     assert.equal(goalControls(goal, true, true).start, nativeStart === "failed");
   }
-  assert.equal(sessionStatus({ ...first, native: false }).label, "Tracking only · 2/3");
+  assert.equal(sessionStatus({ ...first, native: false }).title, "Goal · Tracking only · 67% of criteria confirmed");
 });

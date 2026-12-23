@@ -33,6 +33,12 @@ export function goalProgress(goal: GoalSummary) {
   return { confirmed, reported, total: goal.total };
 }
 
+// Only a finished last step can take an almost complete plan to 100%.
+export function stepPercent({ done, partial, total }: NonNullable<GoalSummary["steps"]>) {
+  if (total <= 0) return null;
+  return done >= total ? 100 : Math.min(99, Math.round(((done + partial) / total) * 100));
+}
+
 export function goalCountLabel(goal: GoalSummary) {
   const progress = goalProgress(goal);
   if (!progress) return goal.stale ? "" : "No required criteria";

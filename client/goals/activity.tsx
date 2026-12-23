@@ -3,7 +3,7 @@ import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Text, View } from "react-native";
 import { attention } from "../../shared/goals/activity.ts";
 import type { GoalSummary, GoalDetail, ResultCard } from "../../shared/goals/model.ts";
-import { goalCountLabel, goalQuestion } from "../../shared/goals/display.ts";
+import { goalCountLabel, goalQuestion, stepPercent } from "../../shared/goals/display.ts";
 import { Action, Field, row, type Controls } from "./controls.tsx";
 
 type Palette = PluginSurfaceProps["theme"]["colors"];
@@ -94,16 +94,17 @@ export function Result({ goal, result, c }: { goal: GoalSummary; result: ResultC
 
 export function StepProgress({ steps, c }: { steps: NonNullable<GoalSummary["steps"]>; c: Palette }) {
   const { total, done, blocked, partial } = steps;
-  if (!total) return null;
+  const percent = stepPercent(steps);
+  if (percent === null) return null;
   return (
     <View style={{ gap: 4 }}>
       <Text style={{ color: blocked ? c.statusWarning : c.foregroundMuted }}>
-        {done}/{total} steps done{blocked ? " · " + blocked + " blocked" : ""}
+        {percent}% · {done}/{total} steps done{blocked ? " · " + blocked + " blocked" : ""}
       </Text>
       <View
         accessibilityRole="progressbar"
         accessibilityLabel="Execution steps"
-        accessibilityValue={{ min: 0, max: total, now: done }}
+        accessibilityValue={{ min: 0, max: 100, now: percent }}
         style={{ height: 4, borderRadius: 2, overflow: "hidden", backgroundColor: c.border, flexDirection: "row" }}
       >
         <View style={{ height: 4, width: `${(done / total) * 100}%`, backgroundColor: c.accent }} />

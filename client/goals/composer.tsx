@@ -6,10 +6,8 @@ import {
   type PluginComposerPillPopoverProps,
 } from "@getpaseo/plugin/client";
 import { ComposerPill, ScrollView } from "@getpaseo/plugin/client/ui";
-import { Pressable, Text, View } from "react-native";
 import { preferences } from "../../shared/settings.ts";
 import { GoalPanel } from "./detail.tsx";
-import { ProgressBar } from "./progress.tsx";
 import { sessionFeed } from "./session-feed.ts";
 import { Result, useStalled } from "./activity.tsx";
 import type { ComponentType } from "react";
@@ -39,51 +37,13 @@ type FooterApi = { addChatFooterItem?: (item: { id: string; Component: Component
 export function addGoalComposer(client: PluginClientContext) {
   const useSession = sessionFeed(client);
 
-  function SessionGoal({
-    host,
-    agentId,
-    theme,
-    layout,
-    openPopover,
-    story,
-    minutes,
-  }: PluginComposerPillItemProps & { story: boolean; minutes?: number }) {
+  function SessionGoal({ host, agentId, openPopover, story, minutes }: PluginComposerPillItemProps & { story: boolean; minutes?: number }) {
     const { goals, c4Available } = useSession(host.id, agentId);
     const stalled = useStalled(goals, minutes);
     if (story && !c4Available) return null;
     const goal = forAgent(goals, agentId);
-    const open = () => openPopover(Content);
-    if (!goal) return <ComposerPill icon="Target" label="Goal" title="Paseo Goal" onPress={open} />;
-
-    const c = theme.colors;
-    const { label, title, action, attention } = sessionStatus(goal, stalled.has(goal.id));
-    // Paseo caps the native pill at 160 px. Give the objective its own space beside the counter.
-    return (
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <ComposerPill icon={attention ? "CircleAlert" : "Target"} label={label} title={title} onPress={open} />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={title}
-          onPress={open}
-          style={{ minWidth: 80, maxWidth: layout.compact ? 168 : 340, paddingVertical: 4, paddingHorizontal: 2, gap: 3 }}
-        >
-          <Text numberOfLines={1} style={{ color: c.foreground, fontWeight: "600", fontSize: 13 }}>
-            {goal.story && !layout.compact && <Text style={{ color: c.foregroundMuted }}>AB#{goal.story.id} · </Text>}
-            {goal.title}
-            {!!goal.steps && !goal.stale && (
-              <Text style={{ color: c.foregroundMuted }}>
-                {" "}
-                · {goal.steps.done}/{goal.steps.total} steps
-              </Text>
-            )}
-            {!!action && !layout.compact && (
-              <Text style={{ color: attention ? c.statusWarning : c.foregroundMuted, fontWeight: "400" }}> · {action}</Text>
-            )}
-          </Text>
-          <ProgressBar goal={goal} c={c} />
-        </Pressable>
-      </View>
-    );
+    const { label, title } = goal ? sessionStatus(goal, stalled.has(goal.id)) : { label: "+", title: "Set a goal" };
+    return <ComposerPill icon="Flag" label={label} title={title} onPress={() => openPopover(Content)} />;
   }
 
   function GoalComposer(props: PluginComposerPillItemProps) {

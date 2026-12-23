@@ -7,7 +7,7 @@ import {
   type PluginSurfaceProps,
   type PluginSidebarItemProps,
 } from "@getpaseo/plugin/client";
-import { ScrollView, SidebarRow } from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View, Pressable } from "react-native";
 import { preferences } from "./shared/settings.ts";
@@ -15,7 +15,8 @@ import { GoalSettings } from "./client/goals/settings.tsx";
 import { addGoalComposer } from "./client/goals/composer.tsx";
 import { useGoals } from "./client/goals/use-goals.ts";
 import { GoalPanel } from "./client/goals/detail.tsx";
-import { boardActions, shown } from "./client/goals/view.ts";
+import { ringColor, ringMark, ringSvg } from "./client/goals/ring.ts";
+import { boardActions, sessionPercent, shown } from "./client/goals/view.ts";
 import { StepProgress, useStalled } from "./client/goals/activity.tsx";
 import { GoalProgress } from "./client/goals/progress.tsx";
 import { goalStateLabel, goalActionLabel, goalQuestion } from "./shared/goals/display.ts";
@@ -204,11 +205,12 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
                 ? "No goals match this filter."
                 : settings.values.goalMode === "monitor"
                   ? "Monitor mode is on. Choose an active mode in Paseo Goals settings to start goals."
-                  : "Open a regular chat and select the flag next to the message box."}
+                  : "Open a regular chat and select the ring next to the message box."}
             </Text>
           )}
           {items.map((g) => {
             const point = actions.get(g.id);
+            const mark = ringMark(g, stalled.has(g.id));
             return (
               <Pressable
                 key={g.id}
@@ -220,12 +222,12 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
                   {g.story ? "AB#" + g.story.id + " · " : ""}
                   {g.provider} · {new Date(g.updatedAt).toLocaleString("en-GB")}
                 </Text>
-                <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "600" }}>{g.title}</Text>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 9 }}>
+                  <Icon size={26} color={ringColor(mark, c)} icon={{ svg: ringSvg(mark, sessionPercent(g)) }} />
+                  <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "600", flex: 1 }}>{g.title}</Text>
+                </View>
                 {point && point.label !== goalStateLabel(g) && !["stalled", "status"].includes(point.kind) && (
-                  <Text style={{ color: point.kind === "review" ? c.accent : c.statusDanger, fontWeight: "600" }}>
-                    {point.kind === "question" ? "?  " : point.kind === "blocked" ? "!  " : ""}
-                    {point.label}
-                  </Text>
+                  <Text style={{ color: point.kind === "review" ? c.accent : c.statusDanger, fontWeight: "600" }}>{point.label}</Text>
                 )}
                 {stalled.has(g.id) && (
                   <Text style={{ color: c.statusWarning }}>

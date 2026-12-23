@@ -11,7 +11,7 @@ paseo plugin install git:csteeg/paseo-goals
 ```
 
 1. **Smart** is the default for new hosts. Paseo Goals assumes it manages ordinary chats. You can change the mode under **Settings → Paseo Goals**. Existing mode and verification choices are preserved.
-2. Open a fresh interactive chat. Select the flag with **+** near the message box to enter a goal, or ask the agent to track a task in Smart mode. For example, ask it to compare two approaches, list assumptions and recommend one without editing any files.
+2. Open a fresh interactive chat. Select the ring with a plus sign near the message box to enter a goal, or ask the agent to track a task in Smart mode. For example, ask it to compare two approaches, list assumptions and recommend one without editing any files.
 3. For a non-code result, turn off the clean-commit requirement. For code, confirm evidence on the commit you actually checked. A changed commit or a dirty worktree requires rechecking.
 4. Open **Goals** in the sidebar. Select an entry to review evidence, see changes, pause, resume or return to its agent. The **Needs attention** filter highlights questions, conflicts and pending checks.
 
@@ -35,15 +35,15 @@ A board entry records a request. In a Codex or Claude Code chat, check its statu
 
 ## Progress in chat
 
-Select the flag above the message box to see the goal title, status, next step and evidence. **+** opens an empty session's goal panel. **…** means a change is pending. **—** means there is no current progress to show, for example when the provider status is out of date. Open **Show last status** to see a previous message if the current check also returned a message.
+Select the progress ring above the message box to see the goal title, status, next step and evidence. A plus sign opens an empty session's goal panel. Three dots indicate a pending change or a running check. A dashed ring means there is no current percentage to show. A dash in the center indicates an out-of-date status. Open **Show last status** to see a previous message if the current check also returned a message.
 
-The flag shows the percentage of the execution plan completed, including partial steps. Without a plan it uses the percentage of confirmed criteria. A verified goal shows **100%**. A red **?** marks a question. A red **!** means blocked work, a limit or a failed start. A clock marks inactivity, a clipboard marks review and a green check marks verification. A full plan can still need review. Open the flag to check verification.
+The ring shows the percentage of the execution plan completed, including partial steps. Without a plan it uses the percentage of confirmed criteria. A verified goal shows **100%**. A red **?** marks a question. A red **!** means blocked work, a limit or a failed start. A clock marks inactivity, a purple eye marks review and a green check marks verification. A full plan can still need review. Open the progress ring to check verification.
 
 The criteria bar uses solid color for confirmed criteria and a lighter segment for evidence reported by the agent that still needs a check. The bar tracks criteria. The remaining work may take more or less time than the completed work. **3/3** can still need review. Only **Verified** means verification passed. An out-of-date goal or a goal without criteria has no bar.
 
 ### Execution steps and inactivity
 
-The execution plan has its own bar on the board and in the goal details. The flag and both plan bars use estimated minutes as weights. For example, a completed 10-minute step and a 90-minute step at 50% give 55% overall. Without estimates all steps count equally. In mixed plans a missing estimate gets the C4 default of 30 minutes. The remaining effort is shown only when all unfinished steps have estimates, running steps report positive progress and the goal is active without a blocker, outstanding decision or inactivity warning. This estimate describes work left at the latest update. It is not a countdown.
+The execution plan has its own bar on the board and in the goal details. The ring and both plan bars use estimated minutes as weights. For example, a completed 10-minute step and a 90-minute step at 50% give 55% overall. Without estimates all steps count equally. In mixed plans a missing estimate gets the C4 default of 30 minutes. The remaining effort is shown only when all unfinished steps have estimates, running steps report positive progress and the goal is active without a blocker, outstanding decision or inactivity warning. This estimate describes work left at the latest update. It is not a countdown.
 
 Expand a step to see dated changes to status, estimate and progress. The most recent 120 changes per goal are kept locally for the current scope. Stable IDs preserve history across renames and reordering. Older plans fall back to the title and its occurrence. History starts when the plugin observes changes. Linked C4 plans use the ticket fields available from the installed C4 version.
 
@@ -91,7 +91,7 @@ Use `question: null` for progress updates without a new question. This preserves
 
 ## How the board updates
 
-The board and visible chat tabs subscribe to the same live feed of saved goals on the selected host. Each tab uses Paseo's agent ID directly. The session indicator and chat footer share a subscription that only receives changes to that session and C4 availability. Creating or updating a goal with the flag or `paseo_goal` pushes a new snapshot. The plugin loads its own records once and shares the snapshot across subscribers. It does not scan all chats. A standalone `/goal` command outside this plugin can be visible in the original chat without becoming a board entry. Provider state is checked after a turn and when the goal is opened or refreshed.
+The board and visible chat tabs subscribe to the same live feed of saved goals on the selected host. Each tab uses Paseo's agent ID directly. The session indicator and chat footer share a subscription that only receives changes to that session and C4 availability. Creating or updating a goal with the progress ring or `paseo_goal` pushes a new snapshot. The plugin loads its own records once and shares the snapshot across subscribers. It does not scan all chats. A standalone `/goal` command outside this plugin can be visible in the original chat without becoming a board entry. Provider state is checked after a turn and when the goal is opened or refreshed.
 
 The interface and built-in instructions are in English. Requests, story content, existing evidence and agent messages keep their original language.
 

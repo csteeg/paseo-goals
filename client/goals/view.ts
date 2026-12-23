@@ -58,23 +58,23 @@ export function boardActions(goals: GoalSummary[], stalled: Set<string>) {
   return items;
 }
 
-export function sessionStatus(goal: GoalSummary, stalled = false) {
-  const title = "Goal · " + goalStateLabel(goal);
-  if (goal.stale || goal.state === "conflict") return { label: "—", title };
-  if (goal.state === "pending") return { label: "…", title };
-  if (goal.nativeStart || goal.state === "draft" || goal.state === "stopped") return { label: "—", title };
-  if (goal.state === "verified") return { label: "100%", title: title + " · 100%" };
-
+export function sessionPercent(goal?: GoalSummary) {
+  if (!goal || goal.stale || goal.nativeStart || ["conflict", "pending", "draft", "stopped"].includes(goal.state)) return null;
+  if (goal.state === "verified") return 100;
   const steps = goal.steps && stepPercent(goal.steps);
+  if (steps != null) return steps;
   const criteria = goalProgress(goal);
-  const percent = steps ?? (criteria && Math.round((criteria.confirmed / criteria.total) * 100));
-  const value = percent === null ? "—" : percent + "%";
-  const basis = percent === null ? "" : value + (steps != null ? " of execution plan" : " of criteria confirmed");
+  return criteria && Math.round((criteria.confirmed / criteria.total) * 100);
+}
+
+export function sessionStatus(goal?: GoalSummary, stalled = false) {
+  const percent = sessionPercent(goal);
+  if (!goal) return { percent, title: "Set a goal" };
+  const state = goal.checking && !goal.stale ? "Verification in progress" : goalStateLabel(goal);
   const notice = actionPoint(goal, stalled)?.label;
-  return {
-    label: value,
-    title: [title, notice !== goalStateLabel(goal) && notice, basis].filter(Boolean).join(" · "),
-  };
+  const basis = goal.state === "verified" ? "" : goal.steps?.total ? " of execution plan" : " of criteria confirmed";
+  const progress = percent === null ? "" : percent + "%" + basis;
+  return { percent, title: ["Goal", state, notice !== state && notice, progress].filter(Boolean).join(" · ") };
 }
 
 /** Account for duplicates and reordering without suggesting unchanged criteria have disappeared. */

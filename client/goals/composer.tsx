@@ -5,14 +5,14 @@ import {
   type PluginComposerPillItemProps,
   type PluginComposerPillPopoverProps,
 } from "@getpaseo/plugin/client";
-import { ComposerPill, Icon, ScrollView, type PluginIconProps } from "@getpaseo/plugin/client/ui";
+import { ComposerPill, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { preferences } from "../../shared/settings.ts";
 import { GoalPanel } from "./detail.tsx";
 import { sessionFeed } from "./session-feed.ts";
 import { Result, useStalled } from "./activity.tsx";
 import { useMemo, type ComponentType } from "react";
-import { Text, View } from "react-native";
-import { actionPoint, forAgent, sessionKind, sessionStatus } from "./view.ts";
+import { ringColor, ringMark, ringSvg } from "./ring.ts";
+import { forAgent, sessionKind, sessionStatus } from "./view.ts";
 
 function Content(props: PluginComposerPillPopoverProps) {
   return (
@@ -49,55 +49,18 @@ export function addGoalComposer(client: PluginClientContext) {
     const { goals, c4Available } = useSession(host.id, agentId);
     const stalled = useStalled(goals, minutes);
     const goal = forAgent(goals, agentId);
-    const kind = goal && actionPoint(goal, stalled.has(goal.id))?.kind;
-    const verified = goal?.state === "verified" && !goal.stale;
-    const c = theme.colors;
+    const late = !!goal && stalled.has(goal.id);
+    const { percent, title } = sessionStatus(goal, late);
+    const mark = ringMark(goal, late);
+    const color = ringColor(mark, theme.colors);
     const icon = useMemo(() => {
-      if (kind === "question" || kind === "blocked") {
-        return function ActionBadge({ size }: PluginIconProps) {
-          const diameter = Math.max(16, size);
-          return (
-            <View
-              style={{
-                width: diameter,
-                height: diameter,
-                borderRadius: diameter / 2,
-                backgroundColor: c.statusDanger,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Text
-                allowFontScaling={false}
-                style={{
-                  color: "#fff",
-                  fontWeight: "800",
-                  fontSize: diameter * 0.8,
-                  lineHeight: diameter,
-                  textAlign: "center",
-                  includeFontPadding: false,
-                }}
-              >
-                {kind === "question" ? "?" : "!"}
-              </Text>
-            </View>
-          );
-        };
-      }
-      if (!verified && kind !== "stalled" && kind !== "review") return "Flag";
-      return function ProgressIcon({ size }: PluginIconProps) {
-        return (
-          <Icon
-            size={size}
-            name={verified ? "CircleCheck" : kind === "stalled" ? "Clock" : "ClipboardCheck"}
-            color={verified ? c.statusSuccess : kind === "stalled" ? c.statusWarning : c.accent}
-          />
-        );
+      const vector = { svg: ringSvg(mark, percent) };
+      return function ProgressRing() {
+        return <Icon size={16} color={color} icon={vector} />;
       };
-    }, [kind, verified, c.statusDanger, c.statusSuccess, c.statusWarning, c.accent]);
+    }, [mark, percent, color]);
     if (story && !c4Available) return null;
-    const { label, title } = goal ? sessionStatus(goal, stalled.has(goal.id)) : { label: "+", title: "Set a goal" };
-    return <ComposerPill icon={icon} label={label} title={title} onPress={() => openPopover(Content)} />;
+    return <ComposerPill icon={icon} label={percent === null ? "" : percent + "%"} title={title} onPress={() => openPopover(Content)} />;
   }
 
   function GoalComposer(props: PluginComposerPillItemProps) {

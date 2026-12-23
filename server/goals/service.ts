@@ -7,7 +7,7 @@ import { goalDetail, sameStory, type StoryKey, type GoalMode } from "../../share
 import type { goalChange, GoalResponse } from "../../shared/rpc/goals.ts";
 import { goalCheckout } from "../system.ts";
 import { agentAllowed, effectiveMode, eligible, sensitive, targetOf } from "./policy.ts";
-import { bounded, changeNative, NativeNotReady, readNative, type NativeSnapshot } from "./provider.ts";
+import { bounded, changeNative, NativeNotReady, nativeIdentity, readNative, type NativeSnapshot } from "./provider.ts";
 import { inspect, ready, validate } from "./verifier.ts";
 import { fingerprint } from "./state.ts";
 import { suggestionPrompt } from "./instructions.ts";
@@ -304,13 +304,15 @@ export class Goals {
     await this.repo.save(g);
     this.notify(!!g.story);
   }
-  private async context(p: Paseo, agentId: string) {
+  private async context(p: Paseo, agentId: string, identityOnly = false) {
     const a = (await p.agents.ref(agentId).refresh())?.agent;
     requireGoal(
       a && a.id === agentId && !a.background && !a.internal && !a.archivedAt && eligible(a.labels ?? {}, a.metadata ?? {}),
       "Paseo Goals does not manage this session.",
     );
-    const n = await (this.deps.read ?? readNative)(p, agentId);
+    // Tool authorization needs a fresh identity, not another transcript scan or database query.
+    const n = this.deps.read ? await this.deps.read(p, agentId) : identityOnly ? nativeIdentity(a) : await readNative(p, agentId, a);
+    if (identityOnly && !this.deps.read) requireGoal(!n.reason, "Open the original session to view this goal.");
     requireGoal(n.interactive && n.provider === a.provider && n.workspaceId === (a.workspaceId ?? null), "Could not confirm the session.");
     const target = targetOf(a.labels ?? {}, a.metadata ?? {});
     if (target !== null) {
@@ -409,7 +411,7 @@ export class Goals {
   private async authorizeTool(p: Paseo, agentId: string, via: { nonce: string; mode: GoalMode }, saved?: SavedGoal) {
     requireGoal(await this.check(agentId, via.mode, via.nonce));
     if (!saved) return;
-    const { n, target } = await this.context(p, agentId);
+    const { n, target } = await this.context(p, agentId, true);
     requireGoal(
       matchesBinding(saved, n) &&
         saved.state !== "conflict" &&
@@ -442,6 +444,18 @@ export class Goals {
       }
       requireGoal(saved.target === undefined || saved.target === target);
       const g = structuredClone(saved);
+      // A reconnect can briefly lack a thread ID. Do not persist a conflict without evidence of another thread.
+      if (
+        !via &&
+        nativeProvider(n) &&
+        !n.threadId &&
+        n.state === "unknown" &&
+        g.provider === n.provider &&
+        g.workspaceId === n.workspaceId
+      ) {
+        g.stale = true;
+        return this.reply(g, mode, n, false, agentId);
+      }
       if (g.state !== "stopped" && (!terminal(g) || this.find(agentId)?.id === g.id) && !matchesBinding(g, n))
         conflict(g, "The original session has changed.");
       else if (!terminal(g) || ((g.state === "verified" || g.state === "completed") && this.find(agentId)?.id === g.id)) {
@@ -580,7 +594,7 @@ export class Goals {
         requireGoal(!n.id && !n.objective, "This session already has a native goal.");
         requireGoal(
           !nativeProvider(n) || !!n.threadId,
-          "Native session ID unavailable. No goal started. Refresh after this turn and try again.",
+          n.reason ?? "Native session ID unavailable. No goal started. Refresh after this turn and try again.",
         );
         const story = this.deps.sources?.resolve(target) ?? null;
         g = createRecord(agentId, n, a.scope, a.original, story, now());

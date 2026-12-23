@@ -1,9 +1,11 @@
 // The plugin SDK has no Goal reader. Only inspect the local provider's own saved state.
 // A file that is missing, unrecognised or incomplete must never look like an empty session.
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
+import { transcriptPath, AmbiguousTranscript } from "./claude-path.ts";
+import { sensitive } from "./policy.ts";
 import { openToRead } from "../system.ts";
 
 const uuid = z.uuid();
@@ -25,23 +27,47 @@ function folder(value: string | undefined, fallback: string) {
   return value;
 }
 
+function providerHome(env: NodeJS.ProcessEnv) {
+  return folder(process.platform === "win32" ? env.USERPROFILE : env.HOME, homedir());
+}
+
 async function regular(path: string) {
   const stat = await lstat(path);
   if (!stat.isFile()) throw invalid();
   return stat;
 }
 
-export async function codexState(thread: string, env: NodeJS.ProcessEnv): Promise<ObservedGoal | null> {
-  uuid.parse(thread);
-  const root = folder(env.CODEX_HOME, join(homedir(), ".codex"));
-  // Avoid guessing which database to read for custom TOML overrides.
+export class UnsupportedDatabasePath extends Error {}
+
+// Only an unambiguous top-level string is safe to resolve without a TOML parser.
+// Codex gives this setting priority over CODEX_SQLITE_HOME.
+async function codexDatabase(root: string, env: NodeJS.ProcessEnv) {
   const config = join(root, "config.toml");
+  let text = "";
   try {
-    if ((await regular(config)).size > 1024 * 1024 || /sqlite_home/i.test(await readFile(config, "utf8"))) throw invalid();
+    if ((await regular(config)).size > 1024 * 1024) throw new UnsupportedDatabasePath();
+    text = (await readFile(config, "utf8")).replace(/^\s*#.*$/gm, "");
   } catch (e) {
     if (!missing(e)) throw e;
   }
-  const database = folder(env.CODEX_SQLITE_HOME, root);
+  if (!/sqlite_home/i.test(text)) return folder(env.CODEX_SQLITE_HOME, root);
+  const match = /^[ \t]*sqlite_home[ \t]*=[ \t]*("(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*')[ \t]*(?:#.*)?$/m.exec(text);
+  if (!match || text.match(/sqlite_home/gi)?.length !== 1 || /\[|"""|'''/.test(text.slice(0, match.index)))
+    throw new UnsupportedDatabasePath();
+  const raw = match[1]!;
+  try {
+    const path = raw.startsWith("'") ? raw.slice(1, -1) : JSON.parse(raw);
+    if (isAbsolute(path)) return path as string;
+  } catch {
+    /* Unsupported TOML escape. */
+  }
+  throw new UnsupportedDatabasePath();
+}
+
+export async function codexState(thread: string, env: NodeJS.ProcessEnv): Promise<ObservedGoal | null> {
+  uuid.parse(thread);
+  const root = folder(env.CODEX_HOME, join(providerHome(env), ".codex"));
+  const database = await codexDatabase(root, env);
   let file = join(database, "goals_1.sqlite");
   try {
     await regular(file);
@@ -127,49 +153,92 @@ export function transcriptGoal(thread: string, lines: string[], complete: boolea
 export class TranscriptLimit extends Error {}
 export class TranscriptChanging extends Error {}
 
-export async function claudeState(thread: string, cwd: string, env: NodeJS.ProcessEnv): Promise<ObservedGoal | null> {
-  uuid.parse(thread);
-  const root = folder(env.CLAUDE_CONFIG_DIR, join(homedir(), ".claude"));
-  const path = await realpath(cwd);
-  const key = (process.platform === "darwin" ? path.normalize("NFC") : path).replace(/[^A-Za-z0-9]/g, "-");
-  const project = join(root, "projects", key);
-  if (!(await lstat(project)).isDirectory()) throw invalid();
-  const file = join(project, thread + ".jsonl");
-  const first = await regular(file);
-  if (!first.size) throw new TranscriptChanging();
-  // Scan backwards in bounded chunks. A recent marker normally ends the read
-  // immediately. Never interpret a partial history as an empty session.
-  const limit = Math.max(0, first.size - 32 * 1024 * 1024);
+const MiB = 1024 * 1024;
+const blockSize = MiB / 2;
+const recent = new Map<string, { stamp: string; result: ObservedGoal | null }>();
+async function version(file: string) {
+  const info = await lstat(file, { bigint: true });
+  if (!info.isFile() || !Number.isSafeInteger(Number(info.size))) throw invalid();
+  return { size: Number(info.size), stamp: [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join("/") };
+}
+const marker = (data: Buffer) => data.includes("goal_status") || data.includes("A hook blocked the turn");
+
+// Scan from the end. Only materialize a split record if it contains a marker.
+// A very large ordinary tool result should not cause quadratic copying or a false limit.
+async function scan(thread: string, file: string, size: number) {
   const input = await openToRead(file);
   const consume = transcriptReader(thread);
+  const limit = Math.max(0, size - 128 * MiB);
+  let end = size;
+  let recordEnd = size;
+  let next: Buffer = Buffer.alloc(0);
+  let continuationHit = false;
+  let identified = false;
+  const bytes = async (start: number, length: number) => {
+    const data = Buffer.allocUnsafe(length);
+    if ((await input.read(data, length, start)) !== length) throw new TranscriptChanging();
+    return data;
+  };
   try {
-    let end = first.size;
-    let suffix: Buffer = Buffer.alloc(0);
     while (end > limit) {
-      const start = Math.max(limit, end - 512 * 1024);
-      const chunk = Buffer.alloc(end - start);
-      if ((await input.read(chunk, chunk.length, start)) !== chunk.length || (end === first.size && chunk.at(-1) !== 10))
-        throw new TranscriptChanging();
-      end = start;
-      const data: Buffer = suffix.length ? Buffer.concat([chunk, suffix]) : chunk;
+      const start = Math.max(limit, end - blockSize);
+      const data = await bytes(start, end - start);
+      if (end === size && data.at(-1) !== 10) throw new TranscriptChanging();
+      // Confirm a session record before interpreting a missing marker as no goal.
+      if (!identified) {
+        const index = data.indexOf(thread, start ? data.indexOf(10) + 1 : 0);
+        if (index !== -1) {
+          const from = data.lastIndexOf(10, index) + 1;
+          const to = data.indexOf(10, index);
+          if ((!start || from) && to !== -1) identified = JSON.parse(data.toString("utf8", from, to))?.sessionId === thread;
+        }
+      }
       const offset = start ? data.indexOf(10) + 1 : 0;
-      if (start && !offset) {
-        if (data.length > 8 * 1024 * 1024) throw new TranscriptLimit();
-        suffix = data;
-        continue;
-      }
-      suffix = data.subarray(0, offset);
-      const block = data.subarray(offset);
-      const lines = block.includes("goal_status") || block.includes("A hook blocked the turn") ? block.toString("utf8").split("\n") : [];
-      const result = consume(lines, !start);
-      if (result !== undefined) {
-        const after = await regular(file);
-        if (first.ino !== after.ino || first.size !== after.size || first.mtimeMs !== after.mtimeMs) throw new TranscriptChanging();
-        return result;
-      }
+      const body = data.subarray(offset);
+      const split = body.lastIndexOf(10) + 1;
+      const complete = body.subarray(0, split);
+      const partial = body.subarray(split);
+      const hit: boolean = continuationHit || marker(partial) || marker(Buffer.concat([partial.subarray(-32), next]));
+      if (!start || offset) {
+        const lines = marker(complete) ? complete.toString("utf8").split("\n") : [];
+        if (hit) {
+          const rest = recordEnd - end;
+          if (rest > 8 * MiB) throw new TranscriptLimit();
+          const line = rest ? Buffer.concat([partial, await bytes(end, rest)]) : partial;
+          lines.push(line.toString("utf8"));
+        }
+        const result = consume(lines, !start);
+        if (result !== undefined) {
+          if (!result && !identified && !lines.some((line) => line.includes(thread) && JSON.parse(line)?.sessionId === thread))
+            throw new AmbiguousTranscript();
+          return result;
+        }
+        recordEnd = start + offset;
+        continuationHit = marker(data.subarray(0, offset));
+      } else continuationHit = hit;
+      next = data.subarray(0, Math.min(offset || 32, 32));
+      end = start;
     }
     throw new TranscriptLimit();
   } finally {
     await input.close();
   }
+}
+
+export async function claudeState(thread: string, cwd: string, env: NodeJS.ProcessEnv): Promise<ObservedGoal | null> {
+  uuid.parse(thread);
+  const root = folder(env.CLAUDE_CONFIG_DIR, join(providerHome(env), ".claude"));
+  const file = await transcriptPath(root, cwd, thread);
+  const first = await version(file);
+  if (!first.size) throw new TranscriptChanging();
+  const cached = recent.get(file);
+  if (cached?.stamp === first.stamp) return cached.result && { ...cached.result };
+  const result = await scan(thread, file, first.size);
+  if (first.stamp !== (await version(file)).stamp) throw new TranscriptChanging();
+  // No transcript text, failed reads or speculative empty results in the cache.
+  if (!result || !sensitive(result.objective)) {
+    if (recent.size >= 64) recent.delete(recent.keys().next().value!);
+    recent.set(file, { stamp: first.stamp, result: result && { ...result } });
+  }
+  return result;
 }

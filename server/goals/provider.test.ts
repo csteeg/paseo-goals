@@ -1,12 +1,14 @@
 import { waitForIdle } from "./idle.ts";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { changeNative, NativeNotReady, readNative, type NativeCommand } from "./provider.ts";
 import { transcriptGoal } from "./provider-state.ts";
+import { projectKey } from "./claude-path.ts";
+import { Goals } from "./service.ts";
 
 const thread = "01941d27-f9df-755c-a24e-9efdc2a32068";
 const marker = "5ae16d17-33ac-460c-b89b-a414feb45318";
@@ -268,7 +270,7 @@ test("Long Claude sessions distinguish absent, early, split and recently cleared
   const project = join(host.home, "projects", host.home.replace(/[^a-zA-Z0-9]/g, "-"));
   await mkdir(project, { recursive: true });
   const file = join(project, thread + ".jsonl");
-  const padding = (JSON.stringify({ type: "assistant", text: "x".repeat(8192) }) + "\n").repeat(650);
+  const padding = (JSON.stringify({ type: "assistant", sessionId: thread, text: "x".repeat(8192) }) + "\n").repeat(650);
   const start = record(false, { sentinel: true });
   await writeFile(file, padding);
   assert.equal((await read()).state, "none");
@@ -281,4 +283,132 @@ test("Long Claude sessions distinguish absent, early, split and recently cleared
   assert.equal((await read()).state, "none");
   await writeFile(file, padding + start);
   assert.equal((await read()).state, "unknown");
+});
+
+test("Claude resolves long project keys, old project folders and rejects ambiguous or mismatched histories", async (t) => {
+  const { host, read } = await profile(t, "claude");
+  assert.equal(projectKey("D:\\projects\\" + "x".repeat(215)).slice(200), "-p1q7cs");
+  const original = host.agent.cwd;
+  const long = join(original, "a".repeat(120), "b".repeat(100));
+  const project = join(host.home, "projects", projectKey(long));
+  const file = join(project, thread + ".jsonl");
+  await mkdir(project, { recursive: true });
+  host.agent.cwd = long;
+  const start = record(false, { sentinel: true }) + "\n";
+  await writeFile(file, start);
+  assert.equal((await read()).state, "active");
+  host.agent.cwd = original;
+  assert.equal((await read()).id, marker);
+  const duplicate = join(host.home, "projects", "another-project");
+  await mkdir(duplicate);
+  await writeFile(join(duplicate, thread + ".jsonl"), start);
+  const ambiguous = await read();
+  assert.equal(ambiguous.state, "unknown");
+  assert.equal(ambiguous.retryable, false);
+  assert.match(ambiguous.reason!, /unique/);
+  await rm(duplicate, { recursive: true });
+  await writeFile(file, JSON.stringify({ sessionId: marker }) + "\n");
+  assert.equal((await read()).state, "unknown");
+});
+
+test("Claude reads past 32 MiB and a huge unrelated tool result, then invalidates on append and replacement", async (t) => {
+  const { host, read } = await profile(t, "claude");
+  const project = join(host.home, "projects", projectKey(host.home));
+  await mkdir(project, { recursive: true });
+  const file = join(project, thread + ".jsonl");
+  const ordinary = JSON.stringify({ sessionId: thread, type: "user", text: "hello" }) + "\n";
+  await writeFile(file, ordinary);
+  assert.equal((await read()).state, "none");
+  const start = record(false, { sentinel: true }) + "\n";
+  await appendFile(file, start);
+  const huge = JSON.stringify({ sessionId: thread, type: "user", text: "a".repeat(9 * 1024 * 1024) }) + "\n";
+  for (let i = 0; i < 4; i++) await appendFile(file, huge);
+  assert.equal((await read()).state, "active");
+  const snapshot = await read();
+  snapshot.objective = "mutated";
+  assert.equal((await read()).objective, "Doel");
+  await appendFile(file, record(true) + "\n");
+  assert.equal((await read()).state, "complete");
+  await appendFile(file, record(true, { sentinel: true }));
+  assert.equal((await read()).state, "unknown");
+  await appendFile(file, "\n");
+  assert.equal((await read()).state, "none");
+  await rm(file);
+  await writeFile(file, start);
+  assert.equal((await read()).state, "active");
+});
+
+test("Claude recognizes marker text split at each byte across a read boundary", async (t) => {
+  const { host, read } = await profile(t, "claude");
+  const project = join(host.home, "projects", projectKey(host.home));
+  await mkdir(project, { recursive: true });
+  const file = join(project, thread + ".jsonl");
+  const start = record(false, { sentinel: true }) + "\n";
+  for (let i = 0; i < "goal_status".length; i++) {
+    const padding = 512 * 1024 - (start.length - start.indexOf("goal_status") - i);
+    await writeFile(file, start + JSON.stringify({ value: "a".repeat(padding - 13) }) + "\n");
+    assert.equal((await read()).state, "active");
+  }
+});
+
+test("Codex honors an absolute root sqlite_home ahead of the environment and ignores commented settings", async (t) => {
+  const { host, read } = await profile(t);
+  const config = join(host.home, "config.toml");
+  const chosen = join(host.home, "db with spaces");
+  await mkdir(chosen);
+  codexFixture(host.home)("paused");
+  codexFixture(chosen)("active");
+  await writeFile(config, '# sqlite_home = "example"\nmodel = "test"\n');
+  assert.equal((await read()).state, "paused");
+  for (const path of [JSON.stringify(chosen), "'" + chosen + "'"]) {
+    await writeFile(config, "sqlite_home = " + path + " # local\r\n[features]\r\ngoals = true\r\n");
+    assert.equal((await read()).state, "active");
+  }
+  await writeFile(config, "[profiles.other]\nsqlite_home = " + JSON.stringify(chosen));
+  const ambiguous = await read();
+  assert.equal(ambiguous.state, "unknown");
+  assert.equal(ambiguous.retryable, false);
+  assert.ok(!JSON.stringify(ambiguous).includes(chosen));
+});
+
+test("Tool reads verify session identity without repeated provider I/O", async (t) => {
+  const { host, api } = await profile(t);
+  codexFixture(host.home);
+  const settings = async () => ({ goalMode: "smart" as const });
+  const goals = new Goals({ folder: host.home, settings, owned: owner });
+  t.after(() => goals.stop());
+  const via = { nonce: goals.opened(agentId, false), mode: "smart" as const };
+  const get = t.mock.method(api.config, "get");
+  const scope = { title: "Demo", objective: "Demo", criteria: ["Done"], constraints: "", requiresCode: false, checkPr: false };
+  await goals.change(api, { agentId, revision: 0, requestId: "draft", action: { kind: "propose", scope, original: "Demo" } }, via);
+  assert.equal(get.mock.callCount(), 1);
+  assert.equal((await goals.read(api, agentId, undefined, via)).goal?.state, "draft");
+  assert.equal(get.mock.callCount(), 2);
+  host.agent.runtimeInfo.sessionId = marker;
+  await assert.rejects(goals.read(api, agentId, undefined, via));
+  assert.equal(get.mock.callCount(), 2);
+});
+
+test("A reconnect without a thread ID cannot permanently conflict a valid saved goal", async (t) => {
+  const { host, api } = await profile(t);
+  const put = codexFixture(host.home);
+  host.respond = async (text) => put("active", text.slice(6));
+  const goals = new Goals({ folder: host.home, settings: async () => ({ goalMode: "smart" }), owned: owner });
+  t.after(() => goals.stop());
+  const scope = { title: "Demo", objective: "Demo", criteria: ["Done"], constraints: "", requiresCode: false, checkPr: false };
+  const saved = await goals.change(api, { agentId, revision: 0, requestId: "start", action: { kind: "create", scope, original: "Demo" } });
+  assert.equal(saved.goal?.state, "active");
+  host.agent.runtimeInfo.sessionId = "";
+  const reconnect = await goals.read(api, agentId);
+  assert.match(reconnect.message, /session ID/);
+  assert.equal(reconnect.writable, false);
+  assert.equal(reconnect.goal?.stale, true);
+  host.agent.runtimeInfo.sessionId = thread;
+  const restored = await goals.read(api, agentId);
+  assert.equal(restored.goal?.state, "active");
+  assert.equal(restored.goal?.stale, false);
+  assert.equal(restored.goal?.revision, saved.goal?.revision);
+  host.agent.runtimeInfo.sessionId = marker;
+  assert.equal((await goals.read(api, agentId)).goal?.state, "conflict");
+  assert.equal(host.sent.length, 1);
 });

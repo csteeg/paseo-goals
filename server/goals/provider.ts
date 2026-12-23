@@ -1,7 +1,15 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { sensitive } from "./policy.ts";
 import { setTimeout as wait } from "node:timers/promises";
-import { claudeState, codexState, TranscriptChanging, TranscriptLimit, type ObservedGoal } from "./provider-state.ts";
+import { MissingTranscript, AmbiguousTranscript } from "./claude-path.ts";
+import {
+  claudeState,
+  codexState,
+  TranscriptChanging,
+  TranscriptLimit,
+  UnsupportedDatabasePath,
+  type ObservedGoal,
+} from "./provider-state.ts";
 
 type Host = PluginHandlerContext["paseo"];
 export type NativeSnapshot = {
@@ -43,7 +51,9 @@ export async function bounded<T>(pending: Promise<T>) {
 }
 
 // Never return an SDK, filesystem or SQLite error. It might contain a prompt, absolute path or credentials.
-export async function readNative(paseo: Host, agentId: string): Promise<NativeSnapshot> {
+type Agent = NonNullable<ReturnType<ReturnType<Host["agents"]["ref"]>["current"]>>;
+
+export function nativeIdentity(agent: Agent): NativeSnapshot {
   const snapshot: NativeSnapshot = {
     provider: "",
     workspaceId: null,
@@ -53,57 +63,99 @@ export async function readNative(paseo: Host, agentId: string): Promise<NativeSn
     state: "unknown",
     ...absent,
   };
-  try {
-    const ref = paseo.agents.ref(agentId);
-    const agent = (await bounded(ref.refresh()))?.agent;
-    if (!agent || agent.id !== agentId) return unknown(snapshot, unavailable);
-    const runtime = agent.runtimeInfo;
-    const saved = agent.persistence;
-    snapshot.provider = agent.provider;
-    snapshot.workspaceId = agent.workspaceId ?? null;
-    snapshot.threadId = runtime?.sessionId || saved?.sessionId || null;
-    snapshot.busy = agent.status !== "idle" || !!agent.activeTurn || !!agent.pendingPermissions?.length;
-    // The open hook has no parent id. The caller also checks lifecycle metadata on the actual tool call.
-    snapshot.interactive = !(
-      agent.archivedAt ||
-      agent.background ||
-      agent.internal ||
-      agent.providerUnavailable ||
-      ("parentAgentId" in agent && agent.parentAgentId) ||
-      agent.status === "closed"
+  const runtime = agent.runtimeInfo;
+  const saved = agent.persistence;
+  snapshot.provider = agent.provider;
+  snapshot.workspaceId = agent.workspaceId ?? null;
+  snapshot.threadId = runtime?.sessionId || saved?.sessionId || null;
+  snapshot.busy = agent.status !== "idle" || !!agent.activeTurn || !!agent.pendingPermissions?.length;
+  // The open hook has no parent id. The caller also checks lifecycle metadata on the actual tool call.
+  snapshot.interactive = !(
+    agent.archivedAt ||
+    agent.background ||
+    agent.internal ||
+    agent.providerUnavailable ||
+    ("parentAgentId" in agent && agent.parentAgentId) ||
+    agent.status === "closed"
+  );
+  if (!snapshot.interactive) return unknown(snapshot, unavailable);
+  if (agent.provider !== "codex" && agent.provider !== "claude") return { ...snapshot, state: "unsupported" };
+  if (!snapshot.threadId)
+    return {
+      ...unknown(snapshot, "Paseo has not received a native session ID yet. Check the provider after the first turn."),
+      retryable: false,
+    };
+  if (
+    (saved && saved.provider !== agent.provider) ||
+    (runtime && runtime.provider !== agent.provider) ||
+    (runtime?.sessionId && saved?.sessionId && runtime.sessionId !== saved.sessionId)
+  )
+    return {
+      ...unknown(snapshot, "Paseo and the provider report different sessions. Reopen this chat."),
+      threadId: null,
+      retryable: false,
+    };
+  return snapshot;
+}
+
+export async function readNative(paseo: Host, agentId: string, current?: Agent): Promise<NativeSnapshot> {
+  const agent = current ?? (await bounded(paseo.agents.ref(agentId).refresh()).catch(() => null))?.agent;
+  if (!agent || agent.id !== agentId)
+    return unknown(
+      { provider: "", workspaceId: null, threadId: null, interactive: false, busy: true, state: "unknown", ...absent },
+      unavailable,
     );
-    if (!snapshot.interactive) return unknown(snapshot, unavailable);
-    if (agent.provider !== "codex" && agent.provider !== "claude") return { ...snapshot, state: "unsupported" };
-    if (
-      !snapshot.threadId ||
-      (saved && saved.provider !== agent.provider) ||
-      (runtime && runtime.provider !== agent.provider) ||
-      (runtime?.sessionId && saved?.sessionId && runtime.sessionId !== saved.sessionId)
-    )
-      return { ...unknown(snapshot, changed), retryable: false };
+  const snapshot = nativeIdentity(agent);
+  if (snapshot.reason || snapshot.state === "unsupported" || !snapshot.threadId) return snapshot;
+  const env: NodeJS.ProcessEnv = {};
+  try {
     const { config } = await bounded(paseo.config.get());
     const environment = config.providers[agent.provider]?.env;
-    const env = { ...process.env };
-    for (const [key, value] of Object.entries(environment ?? {})) {
-      if (typeof value === "string") env[key] = value;
+    for (const key of ["CODEX_HOME", "CODEX_SQLITE_HOME", "CLAUDE_CONFIG_DIR", "HOME", "USERPROFILE"]) {
+      const value = typeof environment === "object" && environment !== null ? (environment as Record<string, unknown>)[key] : undefined;
+      env[key] = typeof value === "string" ? value : process.env[key];
     }
+  } catch {
+    return unknown(snapshot, "Paseo could not read the provider profile settings.");
+  }
+  try {
     const observed =
       agent.provider === "codex" ? await codexState(snapshot.threadId, env) : await claudeState(snapshot.threadId, agent.cwd, env);
-    if (observed && sensitive(observed.objective)) return { ...unknown(snapshot, unavailable), retryable: false };
+    if (observed && sensitive(observed.objective))
+      return { ...unknown(snapshot, "The native goal contains protected information. Open the provider to manage it."), retryable: false };
     if (observed) return { ...snapshot, ...observed };
     return { ...snapshot, state: "none" };
   } catch (error) {
-    if (error instanceof TranscriptLimit)
+    const code = (error as NodeJS.ErrnoException)?.code;
+    const claude = snapshot.provider === "claude";
+    const permanent = (message: string) => ({ ...unknown(snapshot, message), retryable: false });
+    if (error instanceof UnsupportedDatabasePath)
+      return permanent("Codex has a custom SQLite path that Paseo could not resolve. Check sqlite_home in config.toml.");
+    if (error instanceof AmbiguousTranscript)
+      return permanent("Paseo could not identify a unique Claude transcript for this session. Check the project and Claude profile.");
+    if (error instanceof MissingTranscript || code === "ENOENT")
       return unknown(
-        { ...snapshot, retryable: false },
-        "Claude’s session history exceeds the safe read limit. Check the original Claude session for an existing goal.",
+        snapshot,
+        claude
+          ? "Claude session file not found. If this chat has already started, check the Claude profile and project folder."
+          : "Codex goal database not found. Check the Codex profile and SQLite directory.",
       );
-    if (error instanceof TranscriptChanging)
-      return unknown(snapshot, "Claude is still updating the session history. Check again when this turn ends.");
-    if (snapshot.provider === "claude")
-      return unknown(snapshot, "Paseo could not verify the goal in this Claude profile’s session history.");
-    if (snapshot.provider === "codex") return unknown(snapshot, "Paseo could not verify the goal in this Codex profile’s local database.");
-    return unknown(snapshot, unavailable);
+    if (code === "EACCES" || code === "EPERM")
+      return permanent(
+        claude
+          ? "Paseo cannot access the Claude session file. Check file permissions."
+          : "Paseo cannot access the Codex goal database. Check file permissions.",
+      );
+    if (error instanceof TranscriptLimit)
+      return permanent("Claude’s session history exceeds the safe read limit. Check the original Claude session for an existing goal.");
+    if (error instanceof TranscriptChanging) return unknown(snapshot, "Claude is still writing the session history.");
+    if ((error as { errcode?: number }).errcode === 5 || (error as { errcode?: number }).errcode === 6)
+      return unknown(snapshot, "Codex is updating its goal database.");
+    return permanent(
+      claude
+        ? "Paseo could not interpret this Claude session history. Check the session in Claude Code."
+        : "Paseo could not read this Codex goal database. Check the Codex profile and database format.",
+    );
   }
 }
 

@@ -244,7 +244,7 @@ export function observe(g: SavedGoal, n: NativeSnapshot) {
     g.message =
       g.pending?.kind === "create" && g.dispatched
         ? "Native start unconfirmed. Refresh the original session before taking action. Do not send /goal again."
-        : "Native status unknown. Check the session.";
+        : (n.reason ?? "Native status unknown. Check the session.");
     g.stale = true;
     return;
   }

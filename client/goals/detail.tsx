@@ -523,7 +523,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
         </Text>
       )}
       {(form || !goal) && !!data.message && (
-        <Text selectable style={{ color: checkNative ? c.foregroundMuted : c.statusWarning }}>
+        <Text selectable style={{ color: checkNative || data.nativeCanQueue ? c.foregroundMuted : c.statusWarning }}>
           {data.message}
         </Text>
       )}

@@ -165,7 +165,12 @@ Discovery files under `PASEO_HOME/goal-link` are private to the profile. Each ac
 
 ## Compatibility and storage
 
-Requires Paseo 0.20.2 or newer. Tested on the 0.20.2 daemon using the 0.20.2 SDK. Native controls depend on a matching session, readable state and an advertised goal command. Codex uses a read-only local goal database. Claude Code reads the current session’s local transcript backwards in 512 KiB chunks up to 32 MiB. A missing, changing or incomplete history without a reliable marker leaves native status unknown. Claude pause clears its native goal and explicit resume starts it again. Other providers support local tracking only. Native command tests use simulated agents. Live model behavior still needs validation.
+Requires Paseo 0.20.2 or newer. Tested on the 0.20.2 daemon using the 0.20.2 SDK. Native controls depend on a matching session, readable state and an advertised goal command. Status checks run on demand. They add no polling loop. A temporarily missing native session ID leaves existing details read-only until Paseo can confirm the session again.
+
+- **Claude Code** looks up the session UUID in the current profile, including shortened project names for long paths. If the file is absent there, it checks up to 256 entries under that profile’s projects folder for a unique match. It reads backwards in 512 KiB blocks up to 128 MiB, usually stopping at a recent goal marker. It retains up to 64 results in memory and checks file identity, size and timestamps before reuse. An incomplete scan, ambiguous file or concurrent update cannot prove a session is empty.
+- **Codex** opens the local goal database read-only. An absolute top-level `sqlite_home` in `config.toml` takes priority over `CODEX_SQLITE_HOME`, then `CODEX_HOME` or the default profile. Ambiguous overrides block native commands.
+
+Claude pause clears its native goal and explicit resume starts it again. Other providers support local tracking only. Native command tests use simulated agents. Live model behavior still needs validation.
 
 Ordinary chats work without C4. Imports, managed jobs and other integrations do not get an active tool. Avoid older plugins that also issue goal commands.
 

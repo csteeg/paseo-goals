@@ -4,9 +4,12 @@ import { removeFileIn } from "../system.ts";
 import { Store } from "../store.ts";
 import { savedGoal, requireGoal, type SavedGoal } from "./state.ts";
 
+const newestFirst = (a: SavedGoal, b: SavedGoal) => b.updatedAt.localeCompare(a.updatedAt);
+
 export class GoalRepository {
   private readonly store: Store;
   private readonly entries = new Map<string, SavedGoal>();
+  private readonly sessions = new Map<string, SavedGoal[]>();
   private damaged = false;
   private ordered?: readonly SavedGoal[];
   get incomplete() {
@@ -41,24 +44,42 @@ export class GoalRepository {
       if (!goal || goal.id + ".json" !== file) this.damaged = true;
       else found.push(goal);
     }
-    for (const g of found) this.entries.set(g.id, g);
+    for (const g of found) this.index(g);
+    for (const session of this.sessions.values()) session.sort(newestFirst);
+  }
+  private index(g: SavedGoal) {
+    const session = this.sessions.get(g.agentId) ?? [];
+    const previous = this.entries.get(g.id);
+    if (previous) session[session.indexOf(previous)] = g;
+    else session.push(g);
+    this.sessions.set(g.agentId, session);
+    this.entries.set(g.id, g);
     this.ordered = undefined;
+    return session;
   }
   get(id: string) {
     return this.entries.get(id);
   }
+  forAgent(agentId: string): readonly SavedGoal[] {
+    return this.sessions.get(agentId) ?? [];
+  }
   all() {
-    return (this.ordered ??= Array.from(this.entries.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+    return (this.ordered ??= Array.from(this.entries.values()).sort(newestFirst));
   }
   async save(g: SavedGoal) {
     const copy = savedGoal.parse(g);
+    const previous = this.entries.get(copy.id);
+    requireGoal(!previous || previous.agentId === copy.agentId);
     await this.store.write(copy.id + ".json", copy);
-    this.entries.set(copy.id, copy);
-    this.ordered = undefined;
+    this.index(copy).sort(newestFirst);
   }
   async remove(id: string) {
-    requireGoal(this.entries.has(id));
+    const goal = this.entries.get(id);
+    requireGoal(goal);
     await removeFileIn(this.store.folder, id + ".json");
+    const session = this.sessions.get(goal.agentId)!;
+    session.splice(session.indexOf(goal), 1);
+    if (!session.length) this.sessions.delete(goal.agentId);
     this.entries.delete(id);
     this.ordered = undefined;
   }

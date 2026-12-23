@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import type { PluginServerContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { Goals, type GoalDeps } from "./service.ts";
+import { GoalRepository } from "./repository.ts";
 import { registerGoals } from "./integration.ts";
 import type { Host, Preferences } from "./ports.ts";
 import { singleWriter } from "../system.ts";
@@ -86,6 +87,42 @@ test("Local-only goals preserve evidence, user confirmation, pause and history o
   assert.equal((await new Goals(f.deps).read(f.host, "test")).goal?.confirmed, 1);
   await f.apply({ kind: "delete" });
   assert.equal((await new Goals(f.deps).read(f.host, "test")).goal, null);
+});
+
+test("Session lookups retain history and request receipts across updates, reload and deletion", async (t) => {
+  const f = await setup(t);
+  const all = t.mock.method(GoalRepository.prototype, "all");
+  const first = await f.apply(start);
+  const stopped = await f.apply({ kind: "stop" });
+  const request = { agentId: "test", action: start, requestId: "second", revision: 0 };
+  const second = (await f.goals.change(f.host, request)).goal!;
+  assert.equal((await f.goals.read(f.host, "test")).goal?.id, second.id);
+  assert.equal((await f.goals.read(f.host, "test", first.id)).goal?.state, "stopped");
+
+  const goals = new Goals(f.deps);
+  await goals.init();
+  assert.ok(goals.hasAgent("test"));
+  assert.equal((await goals.change(f.host, request)).goal?.id, second.id);
+  f.agent.id = "other";
+  assert.equal(goals.hasAgent("other"), false);
+  assert.equal((await goals.read(f.host, "other", second.id)).goal, null);
+  const other = (await goals.change(f.host, { ...request, agentId: "other" })).goal!;
+  assert.notEqual(other.id, second.id);
+
+  f.agent.id = "test";
+  const change = async (g: GoalDetail, kind: "stop" | "delete") =>
+    goals.change(f.host, { agentId: "test", id: g.id, revision: g.revision, requestId: randomUUID(), action: { kind } });
+  const last = (await change(second, "stop")).goal!;
+  await change(last, "delete");
+  assert.equal((await goals.read(f.host, "test")).goal?.id, first.id);
+  await change(stopped, "delete");
+  assert.equal(goals.hasAgent("test"), false);
+  assert.ok(goals.hasAgent("other"));
+  assert.equal(all.mock.callCount(), 0);
+  assert.deepEqual(
+    goals.summaries().map((g) => g.id),
+    [other.id],
+  );
 });
 
 test("Legacy switches are ignored while explicit host preferences survive upgrades", () => {

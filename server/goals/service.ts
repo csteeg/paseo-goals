@@ -169,21 +169,26 @@ export class Goals {
     });
   }
   hasAgent(agentId: string) {
-    return this.repo.all().some((goal) => goal.agentId === agentId);
+    return this.repo.forAgent(agentId).length > 0;
   }
   private find(agentId: string, id?: string) {
-    const all = this.repo.all().filter((g) => g.agentId === agentId);
-    return id ? all.find((g) => g.id === id) : (all.find((g) => !terminal(g)) ?? all[0]);
+    if (id) {
+      const goal = this.repo.get(id);
+      return goal?.agentId === agentId ? goal : undefined;
+    }
+    const session = this.repo.forAgent(agentId);
+    return session.find((g) => !terminal(g)) ?? session[0];
   }
   planOwner(work: number, agentId: string, key: StoryKey | null) {
     if (this.repo.incomplete || !key || key.id !== work) return false;
     const plan = this.deps.sources?.plan(work);
     if (plan?.story && !sameStory(plan.story, key)) return false;
-    if (this.repo.all().some((g) => g.agentId === agentId && g.story?.id === work && !sameStory(g.story, key))) return false;
-    const found = this.repo
-      .all()
-      .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
-      .find((g) => g.story?.id === work && !terminal(g) && g.state !== "draft");
+    if (this.repo.forAgent(agentId).some((g) => g.story?.id === work && !sameStory(g.story, key))) return false;
+    let found: SavedGoal | undefined;
+    for (const g of this.repo.all()) {
+      if (g.story?.id !== work || terminal(g) || g.state === "draft") continue;
+      if (!found || g.createdAt < found.createdAt || (g.createdAt === found.createdAt && g.id < found.id)) found = g;
+    }
     return !found || (found.agentId === agentId && !!found.story && sameStory(found.story, key));
   }
   private async save(g: SavedGoal) {
@@ -394,7 +399,7 @@ export class Goals {
       const { n, cwd, target } = await this.context(p, agentId);
       if ("scope" in a && a.scope.checkPr)
         requireGoal(target !== null && this.deps.sources?.resolve(target), "No PR source is available on this host.");
-      const duplicate = this.repo.all().find((g) => g.agentId === agentId && g.requests.includes(requestId));
+      const duplicate = this.repo.forAgent(agentId).find((g) => g.requests.includes(requestId));
       if (duplicate) {
         requireGoal(duplicate.target === undefined || duplicate.target === target);
         requireGoal(!duplicate.story || same(duplicate.story, this.deps.sources?.resolve(target)));
@@ -869,8 +874,8 @@ export class Goals {
       const previous = sources.plan(id);
       await sources.prepare(id);
       const next = sources.plan(id);
-      if (next && !same(previous, next)) {
-        for (const goal of this.repo.all())
+      if (next?.agentId && !same(previous, next)) {
+        for (const goal of this.repo.forAgent(next.agentId))
           if (!terminal(goal) && goal.story?.id === id && this.linkedPlan(goal)) this.planActivity.set(goal.id, now());
       }
     }

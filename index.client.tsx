@@ -15,7 +15,7 @@ import { GoalSettings } from "./client/goals/settings.tsx";
 import { addGoalComposer } from "./client/goals/composer.tsx";
 import { useGoals } from "./client/goals/use-goals.ts";
 import { GoalPanel } from "./client/goals/detail.tsx";
-import { shown } from "./client/goals/view.ts";
+import { boardActions, shown } from "./client/goals/view.ts";
 import { StepProgress, useStalled } from "./client/goals/activity.tsx";
 import { GoalProgress } from "./client/goals/progress.tsx";
 import { goalStateLabel, goalActionLabel, goalQuestion } from "./shared/goals/display.ts";
@@ -47,11 +47,25 @@ function Link({ currentScreen, openScreen }: PluginSidebarItemProps) {
   );
 }
 const noArgs = {};
-function PrList({ theme, onlyOpen, attention }: { theme: PluginSurfaceProps["theme"]; onlyOpen: boolean; attention: boolean }) {
-  const c = theme.colors;
-  const [data, set] = useState<{ problem: string | null; goals: PrGoal[] } | null>(null);
-  const [selected, expand] = useState<string | null>(null);
+type PrData = { problem: string | null; goals: PrGoal[] };
+function usePrData() {
+  const [data, set] = useState<PrData | null>(null);
   useSubscription(prGoalsWatch, noArgs, (event) => set(event));
+  return data;
+}
+function PrList({
+  theme,
+  onlyOpen,
+  attention,
+  data,
+}: {
+  theme: PluginSurfaceProps["theme"];
+  onlyOpen: boolean;
+  attention: boolean;
+  data: PrData | null;
+}) {
+  const c = theme.colors;
+  const [selected, expand] = useState<string | null>(null);
   if (!data || (!data.problem && !data.goals.length)) return null;
   if (data.problem) return <Text style={{ color: c.foregroundMuted }}>{prMessage(data.problem)}</Text>;
   const roots = data.goals.filter(
@@ -108,19 +122,16 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
   const [filter, setFilter] = useState<"open" | "attention" | "all">("open");
   const stalled = useStalled(goals, settings.status === "ready" ? settings.values.stallMinutes : 0);
   const current = goals.find((g) => g.id === selected);
-  const items = shown(goals, filter === "all" ? "all" : "open").filter(
-    (g) =>
-      filter !== "attention" ||
-      g.nativeStart === "failed" ||
-      stalled.has(g.id) ||
-      !!g.steps?.blocked ||
-      goalQuestion(g) ||
-      g.stale ||
-      ["review", "blocked", "conflict", "limited"].includes(g.state),
-  );
+  const actions = boardActions(goals, stalled);
+  const pr = usePrData();
+  const tracked = settings.status === "ready" && settings.values.goalMode !== "monitor" && !pr?.problem;
+  const blockedPrs = tracked ? (pr?.goals.filter((g) => g.template === "readiness" && g.state === "blocked").length ?? 0) : 0;
+  const items = shown(goals, filter === "all" ? "all" : "open").filter((g) => filter !== "attention" || actions.has(g.id));
+  const questions = [...actions.values()].filter((a) => a.kind === "question").length;
+  const blockers = [...actions.values()].filter((a) => a.kind === "blocked").length + blockedPrs;
   const buttons = [
     ["open", "Open"],
-    ["attention", "Needs attention"],
+    ["attention", "Needs attention (" + (actions.size + blockedPrs) + ")"],
     ["all", "All"],
   ] as const;
   if (settings.status !== "ready" || settings.values.goalMode === "off")
@@ -143,6 +154,7 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
             hostId={host.id}
             close={() => select(null)}
             openAgent={navigation?.openAgent}
+            openWorkspace={navigation?.openWorkspace}
           />
         </View>
       ) : (
@@ -169,42 +181,65 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
               </Pressable>
             ))}
           </View>
-          {settings.values.goalMode !== "monitor" && (
-            <PrList theme={theme} onlyOpen={filter !== "all"} attention={filter === "attention"} />
+          {(questions > 0 || blockers > 0) && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setFilter("attention")}
+              style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 }}
+            >
+              <Text style={{ color: c.statusDanger, fontWeight: "700" }}>
+                {[questions > 0 && questions + " " + (questions === 1 ? "question" : "questions"), blockers > 0 && blockers + " blocked"]
+                  .filter(Boolean)
+                  .join("  ·  ")}
+              </Text>
+              <Text style={{ color: c.foregroundMuted }}>View actions →</Text>
+            </Pressable>
           )}
-          {!items.length && (
+          {settings.values.goalMode !== "monitor" && (
+            <PrList data={pr} theme={theme} onlyOpen={filter !== "all"} attention={filter === "attention"} />
+          )}
+          {!items.length && !(filter === "attention" && blockedPrs) && (
             <Text style={{ color: c.foregroundMuted }}>
               {goals.length
                 ? "No goals match this filter."
                 : settings.values.goalMode === "monitor"
                   ? "Monitor mode is on. Choose an active mode in Paseo Goals settings to start goals."
-                  : "Open a regular chat and select Goal next to the message box."}
+                  : "Open a regular chat and select the flag next to the message box."}
             </Text>
           )}
-          {items.map((g) => (
-            <Pressable
-              key={g.id}
-              accessibilityRole="button"
-              onPress={() => select(g.id)}
-              style={{ gap: 6, padding: 14, borderWidth: 1, borderRadius: 12, borderColor: c.border, backgroundColor: c.surface1 }}
-            >
-              <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
-                {g.story ? "AB#" + g.story.id + " · " : ""}
-                {g.provider} · {new Date(g.updatedAt).toLocaleString("en-GB")}
-              </Text>
-              <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "600" }}>{g.title}</Text>
-              {stalled.has(g.id) && (
-                <Text style={{ color: c.statusWarning }}>
-                  No recent progress · Last change {new Date(g.progressAt ?? g.updatedAt).toLocaleString("en-GB")}
+          {items.map((g) => {
+            const point = actions.get(g.id);
+            return (
+              <Pressable
+                key={g.id}
+                accessibilityRole="button"
+                onPress={() => select(g.id)}
+                style={{ gap: 6, padding: 14, borderWidth: 1, borderRadius: 12, borderColor: c.border, backgroundColor: c.surface1 }}
+              >
+                <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
+                  {g.story ? "AB#" + g.story.id + " · " : ""}
+                  {g.provider} · {new Date(g.updatedAt).toLocaleString("en-GB")}
                 </Text>
-              )}
-              {g.steps && !g.stale && <StepProgress c={c} steps={g.steps} />}
-              <GoalProgress c={c} goal={g} />
-              {goalActionLabel(g) !== goalStateLabel(g) && (
-                <Text style={{ color: goalQuestion(g) ? c.statusWarning : c.foregroundMuted }}>{goalActionLabel(g)}</Text>
-              )}
-            </Pressable>
-          ))}
+                <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "600" }}>{g.title}</Text>
+                {point && point.label !== goalStateLabel(g) && !["stalled", "status"].includes(point.kind) && (
+                  <Text style={{ color: point.kind === "review" ? c.accent : c.statusDanger, fontWeight: "600" }}>
+                    {point.kind === "question" ? "?  " : point.kind === "blocked" ? "!  " : ""}
+                    {point.label}
+                  </Text>
+                )}
+                {stalled.has(g.id) && (
+                  <Text style={{ color: c.statusWarning }}>
+                    No recent progress · Last change {new Date(g.progressAt ?? g.updatedAt).toLocaleString("en-GB")}
+                  </Text>
+                )}
+                {g.steps && !g.stale && <StepProgress c={c} steps={g.steps} showTime={g.state === "active" && !point} />}
+                <GoalProgress c={c} goal={g} />
+                {goalActionLabel(g) !== goalStateLabel(g) && (
+                  <Text style={{ color: goalQuestion(g) ? c.foreground : c.foregroundMuted }}>{goalActionLabel(g)}</Text>
+                )}
+              </Pressable>
+            );
+          })}
         </>
       )}
     </ScrollView>

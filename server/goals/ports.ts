@@ -1,9 +1,10 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import type { GoalMode, StoryKey } from "../../shared/goals/model.ts";
+import type { DecisionMode, PlanStep, GoalMode, StoryKey } from "../../shared/goals/model.ts";
 
 export type Host = PluginHandlerContext["paseo"];
 export type Preferences = {
   goalMode: GoalMode;
+  decisionMode?: DecisionMode;
   verification?: "off" | "basic" | "independent" | "strict";
   autoRepair?: boolean;
   repairBudget?: number;
@@ -22,7 +23,7 @@ export interface GoalSources {
         agentId?: string | null;
         story?: StoryKey | null;
         ticker?: string | null;
-        tickets: ReadonlyArray<{ title: string; status: string }>;
+        tickets: ReadonlyArray<PlanStep>;
       }
     | null
     | undefined;

@@ -7,6 +7,8 @@ import type { GoalScope, GoalSummary } from "../../shared/goals/model.ts";
 import {
   canRevise,
   changeTarget,
+  actionPoint,
+  boardActions,
   criteriaDiff,
   forAgent,
   goalControls,
@@ -55,7 +57,7 @@ test("the session flag uses partial steps before criteria and never rounds an un
   assert.deepEqual(sessionStatus({ ...first, steps }), { label: "50%", title: "Goal · Native active · 50% of execution plan" });
   assert.equal(sessionStatus({ ...first, steps: countSteps([{ status: "todo" }]) }).label, "0%");
   const almost = countSteps([{ status: "done" }, { status: "blocked", progress: 99 }]);
-  assert.equal(sessionStatus({ ...first, steps: almost }).label, "99% !");
+  assert.equal(sessionStatus({ ...first, steps: almost }).label, "99%");
   assert.equal(sessionStatus({ ...first, steps: countSteps([{ status: "done" }]) }).label, "100%");
   assert.equal(sessionStatus({ ...first, steps, state: "verified" }).label, "100%");
   for (const state of ["pending", "draft", "conflict", "stopped"] as const) {
@@ -65,7 +67,7 @@ test("the session flag uses partial steps before criteria and never rounds an un
 
 test("a question has a compact marker and long text stays inside the panel", () => {
   const waiting = { ...first, title: "🚀".repeat(60), story: null, question: "Ship today?" };
-  assert.deepEqual(sessionStatus(waiting), { label: "67% ?", title: "Goal · Native active · Needs input · 67% of criteria confirmed" });
+  assert.deepEqual(sessionStatus(waiting), { label: "67%", title: "Goal · Native active · Needs input · 67% of criteria confirmed" });
   assert.equal(sessionStatus({ ...waiting, state: "paused" }).label, "67%");
   const stale = { ...waiting, provider: "claude", stale: true, steps: countSteps([{ status: "done" }]) };
   assert.deepEqual(sessionStatus(stale), { label: "—", title: "Goal · Out of date" });
@@ -191,10 +193,10 @@ test("Only active goals without pending questions have an inactivity deadline", 
   assert.ok(attention([active], 30, due).stalled.has(active.id));
   assert.equal(attention([active], 0, due).next, Infinity);
   assert.equal(attention([active], 0, due).stalled.size, 0);
-  assert.equal(sessionStatus(active, true).label, "67% !");
+  assert.equal(sessionStatus(active, true).label, "67%");
   assert.match(sessionStatus(active, true).title, /No recent progress/);
-  assert.equal(sessionStatus(waiting, true).label, "67% ?");
-  assert.equal(sessionStatus({ ...active, steps: { done: 0, total: 1, partial: 0, blocked: 1 } }).label, "0% !");
+  assert.equal(sessionStatus(waiting, true).label, "67%");
+  assert.equal(sessionStatus({ ...active, steps: { done: 0, total: 1, partial: 0, blocked: 1 } }).label, "0%");
 });
 
 test("A queue reservation is distinct from a native acknowledgement and a tracking-only record", () => {
@@ -217,4 +219,50 @@ test("A queue reservation is distinct from a native acknowledgement and a tracki
     assert.equal(goalControls(goal, true, true).start, nativeStart === "failed");
   }
   assert.equal(sessionStatus({ ...first, native: false }).title, "Goal · Tracking only · 67% of criteria confirmed");
+});
+
+test("weighted effort drives the same flag as the plan, and time needs actual progress and estimates", () => {
+  const done = { status: "done", estimateMinutes: 10 };
+  const doing = { status: "doing", progress: 50, estimateMinutes: 90 };
+  const steps = countSteps([done, doing]);
+  assert.equal(sessionStatus({ ...first, steps }).label, "55%");
+  assert.deepEqual(steps?.effort, { total: 100, done: 10, partial: 45, remaining: 45 });
+  assert.equal(sessionStatus({ ...first, steps: countSteps([done, { status: "todo" }]) }).label, "25%");
+  for (const plan of [
+    [done, { status: "todo", estimateMinutes: 90 }],
+    [doing, { status: "todo" }],
+    [{ ...doing, status: "blocked" }],
+    [doing, { status: "doing", estimateMinutes: 10 }],
+  ]) {
+    assert.equal(countSteps(plan)?.effort?.remaining, undefined);
+  }
+  assert.equal(
+    sessionStatus({
+      ...first,
+      steps: countSteps([
+        { ...done, estimateMinutes: 10000 },
+        { status: "todo", estimateMinutes: 1 },
+      ]),
+    }).label,
+    "99%",
+  );
+});
+
+test("actions count a goal once, prefer questions and distinguish a stalled job from a real blocker", () => {
+  const question = { ...first, id: "q", state: "blocked" as const, question: "Which format?" };
+  const blocked = { ...first, id: "b", steps: countSteps([{ status: "blocked" }]) };
+  const stale = { ...question, id: "s", stale: true };
+  const stopped = { ...first, id: "final", state: "stopped" as const };
+  const checking = { ...first, id: "v", state: "review" as const, checking: true };
+  const index = boardActions([first, question, blocked, stale, stopped, checking], new Set([first.id, "q"]));
+  assert.equal(index.size, 4);
+  assert.deepEqual(
+    [...index.values()].map((point) => point.kind),
+    ["stalled", "question", "blocked", "status"],
+  );
+  assert.equal(actionPoint({ ...question, question: null, state: "active" }), null);
+  assert.equal(actionPoint({ ...first, scopeChange: true })?.kind, "review");
+  assert.equal(actionPoint({ ...first, state: "draft", nativeStart: "failed" })?.kind, "blocked");
+  assert.equal(actionPoint({ ...first, state: "paused" }), null);
+  assert.equal(actionPoint({ ...first, state: "verified" }), null);
 });

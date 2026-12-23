@@ -684,3 +684,57 @@ test("Expired unsent Claude requests cannot launch later and recover as retryabl
   assert.equal((await f.refresh()).state, "active");
   assert.equal(f.sent.length, 1);
 });
+
+test("linked C4 estimates and timeline use only changed tickets of the owner without provider reads", async (t) => {
+  const f = await fixture(t, "local");
+  f.agent.labels["c4-target"] = "AB#7";
+  await f.apply(start);
+  const ticket = { id: "T01", title: "Build", status: "doing", progress: 40, estimateMinutes: 90 };
+  let tickets: (typeof ticket)[] = [];
+  f.deps.sources!.plan = () => ({ agentId: "a", tickets });
+  f.deps.sources!.prepare = async () => {
+    tickets = [ticket];
+    return true;
+  };
+  const read = t.mock.fn(f.deps.read!);
+  f.deps.read = read;
+  await f.goals.updatePlans(7);
+  const summary = f.goals.summaries()[0]!;
+  assert.equal(summary.steps?.effort?.remaining, 54);
+  await f.goals.updatePlans(7);
+  assert.equal(f.goals.summaries()[0]?.revision, summary.revision);
+  assert.equal(read.mock.callCount(), 0);
+  const restored = (await new Goals(f.deps).read(f.p, "a")).goal!;
+  assert.equal(restored.timeline.length, 1);
+  assert.equal(restored.plan[0]?.progress, 40);
+  f.deps.sources!.plan = () => ({ agentId: "other", tickets });
+  assert.equal(f.goals.summaries()[0]?.steps, undefined);
+  assert.deepEqual(f.goals.currentPlan(summary.id), []);
+  assert.deepEqual((await f.goals.read(f.p, "a")).goal?.plan, []);
+});
+
+test("a completed native run keeps a pending decision visible until the user answers it", async (t) => {
+  const f = await fixture(t);
+  await f.apply(start);
+  await f.apply({ kind: "step", step: "Choose", question: "Which file?", choices: ["PDF", "HTML"], recommendation: "PDF" });
+  f.n.state = "complete";
+  const open = await f.refresh();
+  assert.equal(open.state, "review");
+  assert.equal(open.question, "Which file?");
+  let sends = 0;
+  const ref = f.p.agents.ref("a");
+  Object.assign(f.p.agents, {
+    ref: () => ({
+      ...ref,
+      queue: { list: async () => ({ held: false, items: [] }) },
+      send: async () => {
+        sends++;
+      },
+    }),
+  });
+  const answered = await f.apply({ kind: "answer", answer: "HTML" });
+  assert.equal(sends, 1);
+  assert.equal(answered.question, null);
+  assert.equal(answered.recommendation, undefined);
+  assert.equal(answered.response?.answer, "HTML");
+});

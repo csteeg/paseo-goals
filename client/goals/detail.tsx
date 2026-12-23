@@ -8,9 +8,11 @@ import { goalRead, goalChange, type GoalResponse } from "../../shared/rpc/goals.
 import { goalStateLabel } from "../../shared/goals/display.ts";
 import { GoalProgress } from "./progress.tsx";
 import { reportedCount } from "../../shared/goals/model.ts";
-import { Question, Result, StepProgress, useStalled } from "./activity.tsx";
-import { completion, countSteps } from "../../shared/goals/activity.ts";
-import type { Criterion, GoalAction, GoalDetail as Detail, GoalMode } from "../../shared/goals/model.ts";
+import { Plan } from "./plan.tsx";
+import { ReportedFiles } from "./files.tsx";
+import { Question, Result, useStalled } from "./activity.tsx";
+import { completion } from "../../shared/goals/activity.ts";
+import type { DecisionMode, Criterion, GoalAction, GoalDetail as Detail, GoalMode } from "../../shared/goals/model.ts";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 type Palette = PluginSurfaceProps["theme"]["colors"];
 import { Action, Field, row, type Controls } from "./controls.tsx";
@@ -24,7 +26,6 @@ const duration = (seconds: number) => (seconds < 60 ? Math.floor(seconds) + " s"
 const status = { open: "Open", reported: "Reported by agent", confirmed: "Confirmed", failed: "Failed", stale: "Recheck" };
 const origin = { story: "Story", user: "Request", ci: "CI" };
 const actor = { user: "User", agent: "Agent", provider: "Provider" };
-const planStatus: Record<string, string> = { todo: "To do", doing: "In progress", done: "Done", blocked: "Blocked" };
 
 function Evidence({
   c,
@@ -164,7 +165,18 @@ function RecordView({
   submit,
   newGoal,
   edit,
-}: { data: GoalResponse; goal: Detail; newGoal: (() => void) | null; edit: () => void } & Controls) {
+  onOpened,
+  decisionMode,
+  stalled,
+}: {
+  onOpened: () => void;
+  decisionMode: DecisionMode;
+  stalled: boolean;
+  data: GoalResponse;
+  goal: Detail;
+  newGoal: (() => void) | null;
+  edit: () => void;
+} & Controls) {
   const [history, setHistory] = useState(false);
   const [confirmed, setConfirm] = useState<{ action: "delete" | "stop"; revision: number } | null>(null);
   const confirm = confirmed?.revision === goal.revision ? confirmed.action : null;
@@ -175,7 +187,7 @@ function RecordView({
   const writable = actions.mutable;
   const canEdit = writable && !goal.pendingScope && !goal.incoming && goal.state !== "limited";
   const result = completion(goal);
-  const steps = countSteps(goal.plan);
+  const blocked = goal.plan.find((item) => item.status === "blocked");
   const canConfirm = !goal.stale && (goal.scope.requiresCode === false || !!goal.head);
   const command = (label: string, action: GoalAction, primary = false) => (
     <Action c={c} label={label} primary={primary} disabled={busy} onPress={() => void submit(action)} />
@@ -189,7 +201,7 @@ function RecordView({
           {goal.seconds != null && " · " + duration(goal.seconds)}
         </Text>
         {result ? (
-          <Result goal={{ ...goal, reported: reportedCount(goal.criteria) }} result={result} c={c} />
+          <Result goal={{ ...goal, reported: reportedCount(goal.criteria) }} result={result} c={c} onOpened={onOpened} />
         ) : (
           <>
             <Text accessibilityRole="header" selectable style={{ ...heading, fontSize: 18 }}>
@@ -203,9 +215,33 @@ function RecordView({
         </Text>
       </View>
       <GoalNotice key={goal.revision} c={c} goal={goal} message={data.message} />
-      <Question key={JSON.stringify([goal.id, goal.question])} goal={goal} c={c} busy={busy} submit={submit} writable={writable} />
+      {!goal.stale &&
+        !goal.question &&
+        (goal.state === "blocked" || goal.state === "limited" || goal.nativeStart === "failed" || (goal.state === "active" && blocked)) && (
+          <Text style={{ color: c.statusDanger, fontWeight: "600" }}>
+            {goal.nativeStart === "failed"
+              ? "Check the session before retrying."
+              : goal.state === "limited"
+                ? "Check the provider limit."
+                : blocked
+                  ? "Blocked · " + blocked.title
+                  : "Check the blocker in the original session."}
+          </Text>
+        )}
+      <ScopeChanges goal={goal} writable={writable && !final} c={c} busy={busy} submit={submit} />
+      <Question
+        mode={decisionMode}
+        key={JSON.stringify([goal.id, goal.question])}
+        goal={goal}
+        c={c}
+        busy={busy}
+        submit={submit}
+        writable={writable}
+      />
       {goal.response?.delivery === "sent" && !final && <Text style={muted}>Answer sent · {goal.response.answer}</Text>}
       {!!goal.step && !goal.stale && !final && <Text style={{ color: c.foregroundMuted }}>{goal.step}</Text>}
+      <Plan goal={goal} c={c} showTime={goal.state === "active" && !goal.question && !goal.incoming && !goal.pendingScope && !stalled} />
+      {!result && goal.report && <ReportedFiles goal={goal} files={goal.report.files} c={c} onOpened={onOpened} />}
       <Text selectable style={{ color: c.foreground }}>
         {goal.scope.objective}
       </Text>
@@ -251,7 +287,6 @@ function RecordView({
           </>
         )}
       </View>
-      <ScopeChanges goal={goal} writable={writable && !final} c={c} busy={busy} submit={submit} />
       {writable && goal.native && goal.provider === "claude" && !final && (
         <Text style={muted}>Pausing stops the current Claude run. Resuming starts the same goal again.</Text>
       )}
@@ -298,19 +333,6 @@ function RecordView({
             />
             <Action c={c} label="Cancel" disabled={busy} onPress={() => setConfirm(null)} />
           </View>
-        </View>
-      )}
-      {!goal.stale && steps && (
-        <View style={{ gap: 4 }}>
-          <Text style={heading}>Execution plan</Text>
-          <StepProgress c={c} steps={steps} />
-          {goal.plan.map((item, i) => (
-            <Text key={i} style={{ color: c.foreground }}>
-              {planStatus[item.status] ?? item.status}
-              {(item.status === "doing" || item.status === "blocked") && item.progress != null ? " · " + item.progress + "%" : ""} ·{" "}
-              {item.title}
-            </Text>
-          ))}
         </View>
       )}
       <Text style={heading}>Acceptance criteria</Text>
@@ -374,7 +396,13 @@ function RecordView({
   );
 }
 
-type ViewProps = { c: Palette; hostId: string; close: () => void; openAgent?: PluginHostNavigationActions["openAgent"] | null };
+type ViewProps = {
+  c: Palette;
+  hostId: string;
+  close: () => void;
+  openWorkspace?: PluginHostNavigationActions["openWorkspace"];
+  openAgent?: PluginHostNavigationActions["openAgent"] | null;
+};
 
 export function GoalDetail({ goalId, ...props }: ViewProps & { goalId: string }) {
   const goal = useGoals(props.hostId).find((g) => g.id === goalId);
@@ -382,7 +410,7 @@ export function GoalDetail({ goalId, ...props }: ViewProps & { goalId: string })
   return <GoalPanel {...props} agentId={goal.agentId} id={goalId} />;
 }
 
-export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProps & { agentId: string; id?: string }) {
+export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorkspace }: ViewProps & { agentId: string; id?: string }) {
   const read = useRpc(goalRead);
   const change = useRpc(goalChange);
   const settings = useSettings(preferences);
@@ -488,6 +516,11 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProp
       ) : goal ? (
         <RecordView
           key={goal.id}
+          onOpened={() =>
+            goal.workspaceId && openWorkspace ? openWorkspace({ workspaceId: goal.workspaceId, serverId: hostId }) : close()
+          }
+          decisionMode={settings.status === "ready" ? settings.values.decisionMode : "independent"}
+          stalled={stalled.has(goal.id)}
           {...controls}
           data={data}
           goal={goal.story && live?.id === goal.id && live.revision === goal.revision && plan ? { ...goal, step: live.step, plan } : goal}

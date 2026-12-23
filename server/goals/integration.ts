@@ -1,10 +1,11 @@
+import { decision } from "../../shared/goals/activity.ts";
 import { waitForIdle } from "./idle.ts";
 import { isDeepStrictEqual } from "node:util";
 import { goalToolNames } from "../../shared/goals/routing.ts";
 import { defineAgentTool, type PluginServerContext, type PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import type { Host as Paseo } from "./ports.ts";
-import { goalChange, goalRead, goalsWatch } from "../../shared/rpc/goals.ts";
+import { goalChange, goalFile, goalRead, goalsWatch } from "../../shared/rpc/goals.ts";
 import { goalAction, type GoalMode } from "../../shared/goals/model.ts";
 import { eligible, instruction, toolName, targetOf } from "./policy.ts";
 import { Goals, reason, type GoalDeps } from "./service.ts";
@@ -27,7 +28,7 @@ function toolInput(mode: GoalMode) {
     requestId: z.string().trim().min(1).max(100).optional().describe("Unique for each change. Reuse on retry."),
   });
 }
-function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string) {
+function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string, settings: GoalDeps["settings"]) {
   return defineAgentTool({
     name: toolName,
     title: "Goals",
@@ -47,6 +48,10 @@ function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string) {
         const g = reply.goal;
         const result = {
           mode: reply.mode,
+          whileWaiting:
+            g?.question && !g.stale && (g.state === "active" || g.state === "blocked")
+              ? decision((await settings()).decisionMode ?? "independent", g)
+              : null,
           message: reply.message,
           goal: g
             ? {
@@ -58,6 +63,7 @@ function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string) {
                 step: g.step,
                 plan: g.story ? undefined : g.plan,
                 choices: g.choices,
+                recommendation: g.recommendation,
                 report: g.report,
                 question: g.question,
                 message: g.message,
@@ -124,6 +130,7 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
     }, 150);
     refreshTimer.unref?.();
   }
+  server.handle(goalFile, ({ agentId, id, name }, { paseo }) => rpc(() => goals.file(paseo, agentId, id, name)));
   server.handle(goalRead, ({ agentId, id }, { paseo }) => rpc(() => goals.read(paseo, agentId, id)));
   server.handle(goalChange, (input, { paseo }) => rpc(() => goals.change(paseo, input)));
   // The sidebar, board and composers subscribe independently. Build one snapshot per update.
@@ -212,7 +219,7 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
     const mode = goals.mode(request.agentId, settings);
     if (mode === "off" || mode === "monitor") return;
     return {
-      tool: tool(goals, request.agentId, mode, nonce),
+      tool: tool(goals, request.agentId, mode, nonce, deps.settings),
       prompt:
         instruction(mode) +
         (target === null

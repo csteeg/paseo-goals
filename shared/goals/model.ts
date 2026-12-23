@@ -28,7 +28,20 @@ export const goalSummary = z.object({
 });
 export const verificationMode = z.enum(["off", "basic", "independent", "strict"]);
 const percent = z.number().int().min(0).max(100).optional();
+export const decisionMode = z.enum(["wait", "independent", "recommendation"]);
+export type DecisionMode = z.infer<typeof decisionMode>;
+const estimateMinutes = z.number().int().min(1).max(10_000).optional();
+export const planStep = z.object({
+  id: text(64).optional(),
+  title: z.string(),
+  status: z.string(),
+  progress: percent,
+  estimateMinutes,
+});
+export type PlanStep = z.infer<typeof planStep>;
 const planItem = z.object({
+  id: text(64).optional().describe("Stable step ID. Keep it when reordering or renaming."),
+  estimateMinutes: estimateMinutes.describe("Estimated total effort in minutes, not time left. Keep stable across updates."),
   title: text(160),
   status: z.enum(["todo", "doing", "done", "blocked"]),
   progress: percent.describe("Measured percent for a running step. Only done closes a step."),
@@ -43,9 +56,19 @@ export const resultCard = z.object({
 });
 export type ResultCard = z.infer<typeof resultCard>;
 export const liveGoal = goalSummary.extend({
+  scopeChange: z.boolean().optional(),
+  checking: z.boolean().optional(),
   reported: z.number().int().nonnegative().optional(),
   progressAt: z.string().optional(),
-  steps: z.object({ done: z.number(), total: z.number(), blocked: z.number(), partial: z.number() }).optional(),
+  steps: z
+    .object({
+      done: z.number(),
+      total: z.number(),
+      blocked: z.number(),
+      partial: z.number(),
+      effort: z.object({ total: z.number(), done: z.number(), partial: z.number(), remaining: z.number().optional() }).optional(),
+    })
+    .optional(),
 });
 export type GoalSummary = z.infer<typeof liveGoal>;
 export const goalScope = z.object({
@@ -91,6 +114,12 @@ export const audit = z.object({
 export const goalDetail = goalSummary.extend({
   progressAt: z.string().optional(),
   choices: choices.default([]),
+  recommendation: text(160).optional(),
+  reversible: z.boolean().optional(),
+  timeline: z
+    .array(planStep.extend({ key: z.string(), at: z.string(), removed: z.boolean().optional() }))
+    .max(120)
+    .default([]),
   response: z
     .object({ question: text(300), answer: text(600), delivery: z.enum(["unknown", "sent"]) })
     .nullable()
@@ -100,7 +129,7 @@ export const goalDetail = goalSummary.extend({
   audit: audit.nullable().default(null),
   repairs: z.number().int().nonnegative().default(0),
   pendingScope: goalScope.nullable(),
-  plan: z.array(z.object({ title: z.string(), status: z.string(), progress: percent })),
+  plan: z.array(planStep),
   scope: goalScope,
   original: z.string(),
   criteria: z.array(criterion),
@@ -120,6 +149,12 @@ export const goalAction = z.discriminatedUnion("kind", [
     kind: z.literal("step"),
     step: text(240),
     question: text(300).nullable(),
+    recommendation: text(160).optional().describe("An exact match for one of the proposed choices."),
+    reversible: z
+      .boolean()
+      .optional()
+      .describe("True only for a safe, reversible local choice within approved scope. Never for permissions or external actions."),
+    resolved: z.boolean().optional().describe("Set with question=null only after the user resolved the open question in chat."),
     choices: choices.optional().describe("Up to five distinct answers to the question. Omit for free text."),
     plan: z.array(planItem).max(30).optional().describe("Full current list of execution steps for a personal goal. Omit to keep the plan."),
     report: deliverables.optional().describe("Outcome and workspace-relative file paths. Use an empty files array for text-only work."),

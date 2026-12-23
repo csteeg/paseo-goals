@@ -37,23 +37,37 @@ A board entry records a request. In a Codex or Claude Code chat, check its statu
 
 Select the flag above the message box to see the goal title, status, next step and evidence. **+** opens an empty session's goal panel. **…** means a change is pending. **—** means there is no current progress to show, for example when the provider status is out of date. Open **Show last status** to see a previous message if the current check also returned a message.
 
-The flag shows the percentage of the execution plan completed, including partial steps. Without a plan it uses the percentage of confirmed criteria. A verified goal shows **100%**. **?** marks a question and **!** marks a blocked step, limit or inactivity warning. A full plan can still need review. Open the flag to check verification.
+The flag shows the percentage of the execution plan completed, including partial steps. Without a plan it uses the percentage of confirmed criteria. A verified goal shows **100%**. A red **?** marks a question. A red **!** means blocked work, a limit or a failed start. A clock marks inactivity, a clipboard marks review and a green check marks verification. A full plan can still need review. Open the flag to check verification.
 
 The criteria bar uses solid color for confirmed criteria and a lighter segment for evidence reported by the agent that still needs a check. The bar tracks criteria. The remaining work may take more or less time than the completed work. **3/3** can still need review. Only **Verified** means verification passed. An out-of-date goal or a goal without criteria has no bar.
 
 ### Execution steps and inactivity
 
-The execution plan has its own bar on the board and in the goal details. Each step has equal weight. The lighter segment represents partial progress reported for running or blocked steps. Only a **Done** step counts as finished. A plan update never confirms an acceptance criterion. C4 owns linked story plans.
+The execution plan has its own bar on the board and in the goal details. The flag and both plan bars use estimated minutes as weights. For example, a completed 10-minute step and a 90-minute step at 50% give 55% overall. Without estimates all steps count equally. In mixed plans a missing estimate gets the C4 default of 30 minutes. The remaining effort is shown only when all unfinished steps have estimates, running steps report positive progress and the goal is active without a blocker, outstanding decision or inactivity warning. This estimate describes work left at the latest update. It is not a countdown.
 
-**Needs attention** includes blocked steps and active goals that have gone 30 minutes without a meaningful update. Choose **Warn when progress stops** in Settings to use 15, 30, 60 or 120 minutes, or turn the warning off. A long-running job can be healthy while silent. Check the original session before taking action. The client sets a local timer for the next deadline. No background job polls chats or restarts work.
+Expand a step to see dated changes to status, estimate and progress. The most recent 120 changes per goal are kept locally for the current scope. Stable IDs preserve history across renames and reordering. Older plans fall back to the title and its occurrence. History starts when the plugin observes changes. Linked C4 plans use the ticket fields available from the installed C4 version.
+
+The lighter segment represents partial progress reported for running or blocked steps. Only a **Done** step counts as finished. A plan update never confirms an acceptance criterion. C4 owns linked story plans.
+
+The **Needs attention** filter counts each affected goal once across sessions on this host. It includes open decisions, proposals, scope changes, reviews, provider issues, blocked work and inactivity. A blocked C4 readiness goal counts once per PR. Questions and blockers also have a separate summary. Select **View actions** to filter the list.
+
+The default inactivity threshold is 30 minutes without a meaningful update. Choose **Warn when progress stops** in Settings to use 15, 30, 60 or 120 minutes, or turn the warning off. A long-running job can be healthy while silent. Check the original session before taking action. The client sets a local timer for the next deadline. No background job polls chats or restarts work.
 
 ### Answering questions
 
 Open a goal marked **Needs input**. Select one of the proposed answers to send it immediately, or type your own and choose **Send answer**. The plugin sends the answer to the original session and queues it behind a running turn. An existing queue must clear first. Check the original chat if delivery is uncertain. The plugin never retries an uncertain send automatically.
 
+The agent can highlight one recommended answer. Choose **While waiting for an answer** in host settings.
+
+- **Continue independently** is the default. The agent may work on unrelated parts of the current goal. The question stays open.
+- **Wait** tells the agent to stop until you reply. The plugin also rejects new plans and reports while a question is pending.
+- **Use recommendation** allows a provisional local choice only when the agent explicitly marks its recommendation as reversible. You can still answer. When no eligible recommendation exists, the agent can continue independent work.
+
+These are instructions for the current agent. They never generate a user reply, grant permission, override external approval requirements or start another agent. The tool returns the current instruction on each read or update with an active question.
+
 ### Results
 
-A completed goal displays a result card in the goal details. On clients with a chat footer, the card also appears below the conversation while that goal is current. The card distinguishes verified results from completion with verification off. It shows the verification level, criteria, commit when available, and any summary and files the agent reported. File names are selectable. Paths are checked in the workspace at report time. The card does not store or serve file contents.
+A completed goal displays a result card in the goal details. On clients with a chat footer, the card also appears below the conversation while that goal is current. The card distinguishes verified results from completion with verification off. It shows the verification level, criteria, commit when available, and any summary and files the agent reported. Choose a reported file to open it in a native Paseo file tab. The available viewers depend on your client. Paths are checked at report time and again when opened. Only files listed in the original workspace report are eligible. The plugin does not store or serve file contents.
 
 Reopen existing chats after updating the plugin so the agent receives the new tool schema and instructions. The agent can update a personal plan, ask a question or provide a final report with the `step` action of `paseo_goal`. Omit the plan to keep it. For example, an update during a comparison might use this action.
 
@@ -63,15 +77,17 @@ Reopen existing chats after updating the plugin so the agent receives the new to
   "step": "Compare the remaining options",
   "question": "Which format should I deliver?",
   "choices": ["Short memo", "Detailed report"],
+  "recommendation": "Short memo",
+  "reversible": true,
   "plan": [
-    { "title": "Collect sources", "status": "done" },
-    { "title": "Compare options", "status": "doing", "progress": 50 },
-    { "title": "Write recommendation", "status": "todo" }
+    { "id": "sources", "title": "Collect sources", "status": "done", "estimateMinutes": 10 },
+    { "id": "compare", "title": "Compare options", "status": "doing", "progress": 50, "estimateMinutes": 60 },
+    { "id": "write", "title": "Write recommendation", "status": "todo", "estimateMinutes": 30 }
   ]
 }
 ```
 
-Set `question` to `null` when resolved. Before finishing, include a `report` with a `summary` and an array of up to twelve workspace-relative `files`. Use an empty array for text-only work.
+Use `question: null` for progress updates without a new question. This preserves an existing question. A successful answer through the panel clears it. If the user answered directly in the chat, set `resolved: true` together with `question: null`. Before finishing, include a `report` with a `summary` and an array of up to twelve workspace-relative `files`. Use an empty array for text-only work.
 
 ## How the board updates
 

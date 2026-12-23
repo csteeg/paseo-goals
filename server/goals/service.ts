@@ -1,5 +1,6 @@
+import { join } from "node:path";
 import { completion, countSteps } from "../../shared/goals/activity.ts";
-import { progressTime, recordStep } from "./activity.ts";
+import { clearQuestion, deliveredFile, progressTime, recordPlan, recordStep } from "./activity.ts";
 import type { GoalSources, Host as Paseo, Preferences } from "./ports.ts";
 import type { z } from "zod";
 import { goalDetail, sameStory, type StoryKey, type GoalMode } from "../../shared/goals/model.ts";
@@ -127,17 +128,37 @@ export class Goals {
   }
   currentPlan(id: string) {
     const g = this.repo.get(id);
-    return g && g.story && !terminal(g) ? (this.linkedPlan(g)?.tickets.map(({ title, status }) => ({ title, status })) ?? []) : undefined;
+    return g && g.story && !terminal(g) ? (this.linkedPlan(g)?.tickets.map((item) => ({ ...item })) ?? []) : undefined;
   }
   result(id: string) {
     const g = this.repo.get(id);
     return g && completion(g);
   }
+  async file(p: Paseo, agentId: string, id: string, name: string) {
+    return this.repo.run(agentId, async () => {
+      const g = this.find(agentId, id);
+      requireGoal(
+        g?.workspaceId && !g.stale && g.report?.files.includes(name) && this.mode(agentId, await this.deps.settings()) !== "off",
+        "File unavailable.",
+      );
+      const { n, cwd, target } = await this.context(p, agentId);
+      requireGoal(
+        matchesBinding(g, n) &&
+          (g.target === undefined || g.target === target) &&
+          (!g.story || same(g.story, this.deps.sources?.resolve(target))),
+        "Open the original workspace.",
+      );
+      const path = await deliveredFile(cwd, name);
+      return { workspaceId: g.workspaceId, path: join(cwd, path) };
+    });
+  }
   summaries() {
     return this.repo.all().map((g) => {
       const summary = asSummary(g);
+      if (g.pendingScope || g.incoming) summary.scopeChange = true;
+      if (g.audit?.state === "running") summary.checking = true;
       const plan = terminal(g) ? undefined : this.linkedPlan(g);
-      summary.steps = countSteps(plan?.tickets ?? g.plan);
+      summary.steps = countSteps(plan?.tickets ?? (g.story && !terminal(g) ? [] : g.plan));
       summary.progressAt = g.progressAt ?? g.updatedAt;
       if (plan) {
         summary.step = plan.ticker || summary.step;
@@ -203,10 +224,16 @@ export class Goals {
     g.updatedAt = now();
     g.revision++;
     recount(g);
-    if (terminal(g)) {
-      this.planActivity.delete(g.id);
-      const previous = this.repo.get(g.id);
-      if (previous && !terminal(previous)) g.plan = this.currentPlan(g.id) ?? g.plan;
+    if (terminal(g)) this.planActivity.delete(g.id);
+    if (!g.question) clearQuestion(g);
+    if (g.story && !terminal(this.repo.get(g.id) ?? g)) {
+      const plan = this.linkedPlan(g);
+      if (plan)
+        recordPlan(
+          g,
+          plan.tickets.map((item) => ({ ...item })),
+          g.updatedAt,
+        );
     }
     g.progressAt = progressTime(this.repo.get(g.id), g, g.updatedAt);
     requireGoal((await this.deps.owned()) && !this.stopped, "Only the active Paseo Goals installation can save a goal.");
@@ -288,8 +315,11 @@ export class Goals {
     if (g && detail?.story && !terminal(detail)) {
       const plan = this.linkedPlan(g);
       if (plan) {
-        detail.plan = plan.tickets.map(({ title, status }) => ({ title, status }));
+        detail.plan = plan.tickets.map((item) => ({ ...item }));
         detail.step = plan.ticker || detail.step;
+      } else {
+        detail.plan = [];
+        detail.timeline = [];
       }
     }
     if (mode === "monitor") message = message || "Read-only mode. Check the host settings and session.";
@@ -512,6 +542,7 @@ export class Goals {
             g.pendingScope = null;
           }
           g.plan = [];
+          g.timeline = [];
           g.report = null;
           g.step = "";
           g.question = null;
@@ -528,7 +559,7 @@ export class Goals {
         requireGoal(
           g.state === "active" || g.state === "blocked" || (g.state === "pending" && !g.dispatched && g.pending?.kind === "create"),
         );
-        await recordStep(g, a, cwd);
+        await recordStep(g, a, cwd, settings.decisionMode);
       } else if (a.kind === "answer") {
         requireGoal(
           !via &&
@@ -537,7 +568,7 @@ export class Goals {
             !g.pendingScope &&
             !g.incoming &&
             !g.stale &&
-            (g.state === "active" || g.state === "blocked"),
+            (g.state === "active" || g.state === "blocked" || (g.native && g.state === "review")),
           "This question is no longer available.",
         );
         const ref = p.agents.ref(agentId);
@@ -549,7 +580,9 @@ export class Goals {
             current.target === target &&
             (!g.story || same(g.story, this.deps.sources?.resolve(target))) &&
             (g.native
-              ? current.n.id === g.nativeId && current.n.objective === g.nativeText && current.n.state === g.state
+              ? current.n.id === g.nativeId &&
+                current.n.objective === g.nativeText &&
+                current.n.state === (g.state === "review" ? "complete" : g.state)
               : !current.n.id && !current.n.objective && current.n.state !== "unknown"),
           "The original session changed.",
         );
@@ -874,9 +907,19 @@ export class Goals {
       const previous = sources.plan(id);
       await sources.prepare(id);
       const next = sources.plan(id);
-      if (next?.agentId && !same(previous, next)) {
-        for (const goal of this.repo.forAgent(next.agentId))
-          if (!terminal(goal) && goal.story?.id === id && this.linkedPlan(goal)) this.planActivity.set(goal.id, now());
+      if (next?.agentId) {
+        const changed = !same(previous, next);
+        for (const goal of this.repo.forAgent(next.agentId)) {
+          if (terminal(goal) || goal.story?.id !== id || !this.linkedPlan(goal)) continue;
+          if (changed) this.planActivity.set(goal.id, now());
+          if (same(goal.plan, next.tickets)) continue;
+          await this.repo.run(goal.agentId, async () => {
+            const current = this.repo.get(goal.id);
+            if (!current || terminal(current) || this.stopped || !enabled(this.mode(current.agentId, await this.deps.settings()))) return;
+            const plan = this.linkedPlan(current);
+            if (plan && !same(current.plan, plan.tickets)) await this.save(structuredClone(current));
+          });
+        }
       }
     }
     if (ids.size) this.notify(true);

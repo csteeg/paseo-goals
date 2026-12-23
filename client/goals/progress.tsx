@@ -25,7 +25,17 @@ function ProgressBar({ c, goal }: Props) {
 export function GoalProgress({ c, goal }: Props) {
   return (
     <View style={{ gap: 5 }}>
-      <Text style={{ color: goal.stale ? c.foregroundMuted : goal.state === "verified" ? c.statusSuccess : c.foreground }}>
+      <Text
+        style={{
+          color: goal.stale
+            ? c.foregroundMuted
+            : goal.state === "verified"
+              ? c.statusSuccess
+              : goal.state === "blocked" || goal.state === "limited" || goal.nativeStart === "failed"
+                ? c.statusDanger
+                : c.foreground,
+        }}
+      >
         {[goalStateLabel(goal), goalCountLabel(goal)].filter(Boolean).join(" · ")}
       </Text>
       <ProgressBar c={c} goal={goal} />

@@ -34,6 +34,17 @@ export function GoalSettings({ values, save }: SettingsProps) {
           onValueChange={(mode) => save({ goalMode: mode })}
         />
         <SettingsSelect
+          label="While waiting for an answer"
+          value={values.decisionMode ?? "independent"}
+          options={[
+            { value: "independent", label: "Continue independently" },
+            { value: "wait", label: "Wait" },
+            { value: "recommendation", label: "Use recommendation" },
+          ]}
+          hint="Continue independent work, wait for a reply, or allow the recommended option for reversible local choices. Permission requests always require an answer."
+          onValueChange={(decisionMode) => save({ decisionMode })}
+        />
+        <SettingsSelect
           label="Warn when progress stops"
           value={String(values.stallMinutes ?? 30)}
           options={([0, 15, 30, 60, 120] as const).map((n) => ({ value: String(n), label: n ? n + " minutes" : "Off" }))}

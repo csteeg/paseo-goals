@@ -14,6 +14,11 @@ export const goalResponse = z.object({
   linked: z.boolean().optional(),
 });
 export type GoalResponse = z.infer<typeof goalResponse>;
+export const goalFile = defineRpc({
+  name: "goals.file",
+  input: z.object({ agentId, id: agentId, name: z.string().min(1).max(260) }),
+  output: z.object({ workspaceId: z.string(), path: z.string() }),
+});
 export const goalRead = defineRpc({ name: "goals.read", input: goalRequest, output: goalResponse });
 export const goalChange = defineRpc({
   name: "goals.change",

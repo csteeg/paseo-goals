@@ -5,13 +5,14 @@ import {
   type PluginComposerPillItemProps,
   type PluginComposerPillPopoverProps,
 } from "@getpaseo/plugin/client";
-import { ComposerPill, ScrollView } from "@getpaseo/plugin/client/ui";
+import { ComposerPill, Icon, ScrollView, type PluginIconProps } from "@getpaseo/plugin/client/ui";
 import { preferences } from "../../shared/settings.ts";
 import { GoalPanel } from "./detail.tsx";
 import { sessionFeed } from "./session-feed.ts";
 import { Result, useStalled } from "./activity.tsx";
-import type { ComponentType } from "react";
-import { forAgent, sessionKind, sessionStatus } from "./view.ts";
+import { useMemo, type ComponentType } from "react";
+import { Text, View } from "react-native";
+import { actionPoint, forAgent, sessionKind, sessionStatus } from "./view.ts";
 
 function Content(props: PluginComposerPillPopoverProps) {
   return (
@@ -37,13 +38,66 @@ type FooterApi = { addChatFooterItem?: (item: { id: string; Component: Component
 export function addGoalComposer(client: PluginClientContext) {
   const useSession = sessionFeed(client);
 
-  function SessionGoal({ host, agentId, openPopover, story, minutes }: PluginComposerPillItemProps & { story: boolean; minutes?: number }) {
+  function SessionGoal({
+    theme,
+    host,
+    agentId,
+    openPopover,
+    story,
+    minutes,
+  }: PluginComposerPillItemProps & { story: boolean; minutes?: number }) {
     const { goals, c4Available } = useSession(host.id, agentId);
     const stalled = useStalled(goals, minutes);
-    if (story && !c4Available) return null;
     const goal = forAgent(goals, agentId);
+    const kind = goal && actionPoint(goal, stalled.has(goal.id))?.kind;
+    const verified = goal?.state === "verified" && !goal.stale;
+    const c = theme.colors;
+    const icon = useMemo(() => {
+      if (kind === "question" || kind === "blocked") {
+        return function ActionBadge({ size }: PluginIconProps) {
+          const diameter = Math.max(16, size);
+          return (
+            <View
+              style={{
+                width: diameter,
+                height: diameter,
+                borderRadius: diameter / 2,
+                backgroundColor: c.statusDanger,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Text
+                allowFontScaling={false}
+                style={{
+                  color: "#fff",
+                  fontWeight: "800",
+                  fontSize: diameter * 0.8,
+                  lineHeight: diameter,
+                  textAlign: "center",
+                  includeFontPadding: false,
+                }}
+              >
+                {kind === "question" ? "?" : "!"}
+              </Text>
+            </View>
+          );
+        };
+      }
+      if (!verified && kind !== "stalled" && kind !== "review") return "Flag";
+      return function ProgressIcon({ size }: PluginIconProps) {
+        return (
+          <Icon
+            size={size}
+            name={verified ? "CircleCheck" : kind === "stalled" ? "Clock" : "ClipboardCheck"}
+            color={verified ? c.statusSuccess : kind === "stalled" ? c.statusWarning : c.accent}
+          />
+        );
+      };
+    }, [kind, verified, c.statusDanger, c.statusSuccess, c.statusWarning, c.accent]);
+    if (story && !c4Available) return null;
     const { label, title } = goal ? sessionStatus(goal, stalled.has(goal.id)) : { label: "+", title: "Set a goal" };
-    return <ComposerPill icon="Flag" label={label} title={title} onPress={() => openPopover(Content)} />;
+    return <ComposerPill icon={icon} label={label} title={title} onPress={() => openPopover(Content)} />;
   }
 
   function GoalComposer(props: PluginComposerPillItemProps) {

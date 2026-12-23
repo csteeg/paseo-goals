@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { goalSummary, storyKey } from "./model.ts";
+import { planStep, goalSummary, storyKey } from "./model.ts";
 import { prGoal } from "./pr.ts";
 
 export const fromC4 = z.discriminatedUnion("kind", [
@@ -29,7 +29,7 @@ export const storySnapshot = z.object({
       agentId: z.string().nullish(),
       story: storyKey.nullish(),
       ticker: z.string().nullish(),
-      tickets: z.array(z.object({ title: z.string(), status: z.string() })),
+      tickets: z.array(planStep),
     })
     .nullable(),
   check: z.object({ url: z.string(), head: z.string(), checks: z.string(), at: z.string().nullable() }).nullable(),

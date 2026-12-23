@@ -127,10 +127,16 @@ test("Session lookups retain history and request receipts across updates, reload
 
 test("Legacy switches are ignored while explicit host preferences survive upgrades", () => {
   const legacy = { c4: false, goalStandaloneDisabled: false };
-  assert.deepEqual(preferences.schema.parse(legacy), { goalMode: "smart", verification: "basic", autoRepair: false, repairBudget: 2 });
+  assert.deepEqual(preferences.schema.parse(legacy), {
+    decisionMode: "independent",
+    goalMode: "smart",
+    verification: "basic",
+    autoRepair: false,
+    repairBudget: 2,
+  });
   for (const goalMode of ["off", "monitor", "manual", "suggest", "smart", "always"]) {
     const saved = { goalMode, verification: "strict", autoRepair: true, repairBudget: 3 };
-    assert.deepEqual(preferences.schema.parse({ ...legacy, ...saved }), saved);
+    assert.deepEqual(preferences.schema.parse({ ...legacy, ...saved }), { ...saved, decisionMode: "independent" });
   }
 });
 
@@ -677,4 +683,124 @@ test("Scoped subscriptions skip unrelated changes and deliver the latest result 
     [undefined, "active", "completed"],
   );
   assert.equal(rows[2]?.result?.verification, "off");
+});
+
+test("questions survive independent milestones and a restart without creating an answer", async (t) => {
+  const f = await setup(t);
+  await f.apply(start);
+  const ask = {
+    kind: "step" as const,
+    step: "Preparing examples",
+    question: "Which format?",
+    choices: ["PDF", "HTML"],
+    recommendation: "PDF",
+    reversible: true,
+  };
+  await assert.rejects(f.apply({ ...ask, recommendation: "Text" }));
+  await assert.rejects(f.apply({ ...ask, recommendation: undefined }));
+  await f.apply(ask);
+  const next = {
+    kind: "step" as const,
+    step: "Check references",
+    question: null,
+    plan: [{ title: "Check", status: "doing" as const, estimateMinutes: 12, progress: 25 }],
+  };
+  await f.apply(next);
+  const read = (await new Goals(f.deps).read(f.host, "test")).goal!;
+  assert.equal(read.question, ask.question);
+  assert.deepEqual(read.choices, ask.choices);
+  assert.equal(read.recommendation, "PDF");
+  assert.equal(read.response, null);
+  assert.equal(read.plan[0]?.progress, 25);
+  f.prefs.decisionMode = "wait";
+  await assert.rejects(f.apply({ ...next, step: "Next" }), /Wait for/);
+  const resolved = await f.apply({ ...next, resolved: true });
+  assert.equal(resolved.question, null);
+  assert.equal(resolved.recommendation, undefined);
+  assert.deepEqual(resolved.choices, []);
+});
+
+test("the agent gets current waiting instructions and only a reversible recommendation may be used", async (t) => {
+  const f = await setup(t);
+  const engine = registerGoals({ addHook() {}, handle() {} } as unknown as PluginServerContext, f.deps);
+  t.after(engine.stop);
+  const { tool } = (await engine.opening(
+    {
+      agentId: "test",
+      purpose: "interactive",
+      reason: "resume",
+      labels: {},
+      metadata: {},
+      tools: [],
+    } as unknown as PluginSessionOpenRequest,
+    true,
+  ))!;
+  const ctx = { agent: f.agent, paseo: f.host, signal: new AbortController().signal } as unknown as Parameters<typeof tool.execute>[1];
+  let goal: GoalDetail | undefined;
+  async function send(action: unknown) {
+    const reply = await tool.execute(tool.input.parse({ id: goal?.id, revision: goal?.revision ?? 0, action }), ctx);
+    assert.ok(!reply.isError, reply.text);
+    const parsed = JSON.parse(reply.text!);
+    goal = parsed.goal;
+    return parsed;
+  }
+  await send(start);
+  const ask = { kind: "step", step: "Choose", question: "Which?", choices: ["A", "B"], recommendation: "B" };
+  const first = await send(ask);
+  assert.match(first.whileWaiting, /independent/);
+  assert.equal(first.goal.recommendation, "B");
+  f.prefs.decisionMode = "recommendation";
+  assert.match((await send({ kind: "read" })).whileWaiting, /independent/);
+  assert.match((await send({ ...ask, reversible: true })).whileWaiting, /provisionally/);
+  f.prefs.decisionMode = "wait";
+  assert.match((await send({ kind: "read" })).whileWaiting, /Wait for/);
+  assert.equal(engine.goals.summaries()[0]?.question, ask.question);
+});
+
+test("plan timeline records actual changes, follows stable IDs, caps size and survives restart", async (t) => {
+  const f = await setup(t);
+  await f.apply(start);
+  const build = { id: "build", title: "Build", status: "doing" as const, estimateMinutes: 90, progress: 25 };
+  const test = { id: "tests", title: "Check", status: "todo" as const, estimateMinutes: 10 };
+  const update = { kind: "step" as const, step: "Build", question: null, plan: [build, test] };
+  await assert.rejects(f.apply({ ...update, plan: [test, test] }));
+  const initial = await f.apply(update);
+  assert.equal(initial.timeline.length, 2);
+  assert.deepEqual((await f.apply({ ...update, plan: [test, build] })).timeline, initial.timeline);
+  const changed = await f.apply({ ...update, plan: [{ ...build, title: "Compile", progress: 50 }] });
+  assert.equal(changed.timeline.length, 4);
+  assert.equal(changed.timeline[2]?.key, initial.timeline[0]?.key);
+  assert.equal(changed.timeline.at(-1)?.removed, true);
+  const restored = (await new Goals(f.deps).read(f.host, "test")).goal!;
+  assert.deepEqual(restored.timeline, changed.timeline);
+  for (let n = 0; n < 5; n++) {
+    const plan = Array.from({ length: 30 }, (_, i) => ({ ...build, id: "s" + i, progress: n }));
+    const saved = await f.apply({ ...update, plan });
+    if (n === 4) assert.equal(saved.timeline.length, 120);
+  }
+});
+
+test("file links only resolve reported files in the original workspace and recheck paths after reporting", async (t) => {
+  const f = await setup(t);
+  const g = await f.apply(start);
+  const path = join(f.folder, "result.md");
+  await writeFile(path, "Report");
+  await f.apply({ kind: "step", step: "Report", question: null, report: { summary: "Report", files: ["result.md"] } });
+  const file = () => f.goals.file(f.host, "test", g.id, "result.md");
+  assert.deepEqual(await file(), { workspaceId: "w", path });
+  await assert.rejects(f.goals.file(f.host, "test", g.id, "../result.md"));
+  await assert.rejects(f.goals.file(f.host, "other", g.id, "result.md"));
+  f.native.workspaceId = f.agent.workspaceId = "different";
+  await assert.rejects(file());
+  f.native.workspaceId = f.agent.workspaceId = "w";
+  f.prefs.goalMode = "off";
+  await assert.rejects(file());
+  f.prefs.goalMode = "smart";
+  await rm(path);
+  await assert.rejects(file());
+  if (process.platform !== "win32") {
+    await writeFile(join(f.folder, "private.md"), "private");
+    await symlink("private.md", path);
+    await assert.rejects(file());
+  }
 });

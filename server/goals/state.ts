@@ -299,8 +299,8 @@ export function observe(g: SavedGoal, n: NativeSnapshot) {
   g.seconds = n.seconds ?? g.seconds;
   if (n.state === "paused") g.manualPause = true;
   if (n.state === "complete") {
+    // The provider ending a run does not answer an outstanding user decision.
     g.state = "review";
-    g.question = null;
   } else if (n.state !== "none") g.state = n.state;
   recount(g);
 }

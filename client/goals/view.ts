@@ -1,7 +1,7 @@
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { storySession } from "../../shared/goals/story-session.ts";
 import { personalSession } from "../../shared/goals/routing.ts";
-import { goalActionLabel, goalCountLabel, goalProgress, goalQuestion, goalStateLabel } from "../../shared/goals/display.ts";
+import { goalActionLabel, goalCountLabel, goalProgress, goalQuestion, goalStateLabel, stepPercent } from "../../shared/goals/display.ts";
 import type { GoalAction, GoalScope, GoalSummary } from "../../shared/goals/model.ts";
 
 export function terminal(goal: GoalSummary) {
@@ -35,46 +35,24 @@ export function sessionKind(agent: Session, hostId: string, workspaceId: string)
 }
 
 export function sessionStatus(goal: GoalSummary, stalled = false) {
-  const status = goalStateLabel(goal);
+  const title = "Goal · " + goalStateLabel(goal);
+  if (goal.stale || goal.state === "conflict") return { label: "—", title };
+  if (goal.state === "pending") return { label: "…", title };
+  if (goal.nativeStart || goal.state === "draft" || goal.state === "stopped") return { label: "—", title };
+  if (goal.state === "verified") return { label: "100%", title: title + " · 100%" };
+
+  const steps = goal.steps && stepPercent(goal.steps);
+  const criteria = goalProgress(goal);
+  const percent = steps ?? (criteria && Math.round((criteria.confirmed / criteria.total) * 100));
+  const value = percent === null ? "—" : percent + "%";
+  const basis = percent === null ? "" : value + (steps != null ? " of execution plan" : " of criteria confirmed");
   const question = goalQuestion(goal);
-  const action = goalActionLabel(goal);
-  const progress = goalProgress(goal);
-  const count = progress ? `${progress.confirmed}/${progress.total}` : "";
-  const state = goal.state === "completed" && !goal.stale ? "Unverified" : status;
-  const steps = !goal.stale && goal.steps ? `${goal.steps.done}/${goal.steps.total} steps` : "";
-  const blocked = goal.state === "active" && !goal.stale && !!goal.steps?.blocked;
-  const prefix = goal.nativeStart
-    ? status
-    : question
-      ? "Needs input"
-      : blocked
-        ? "Step blocked"
-        : stalled
-          ? "No progress"
-          : goal.state === "active" && goal.native && count
-            ? ""
-            : state;
+  const blocked = goal.state === "active" && goal.steps?.blocked;
+  const notice = question ? "Needs input" : blocked ? "Step blocked" : stalled ? "No recent progress" : "";
+  const marker = question ? "?" : notice || goal.state === "blocked" || goal.state === "limited" ? "!" : "";
   return {
-    label: [prefix, goal.nativeStart ? "" : count].filter(Boolean).join(" · "),
-    title: [
-      goal.story ? "AB#" + goal.story.id : "Goal",
-      goal.title,
-      status,
-      steps,
-      goalCountLabel(goal),
-      stalled && "No recent progress",
-      action !== status && action,
-    ]
-      .filter(Boolean)
-      .join(" · "),
-    action: action !== status ? action : "",
-    attention:
-      goal.nativeStart === "failed" ||
-      stalled ||
-      blocked ||
-      !!question ||
-      goal.stale ||
-      ["blocked", "limited", "conflict", "review"].includes(goal.state),
+    label: [value, marker].filter(Boolean).join(" "),
+    title: [title, notice, basis].filter(Boolean).join(" · "),
   };
 }
 

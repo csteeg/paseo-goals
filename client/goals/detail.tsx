@@ -2,9 +2,10 @@ import { useSettings, useRpc, type PluginHostNavigationActions } from "@getpaseo
 import { SettingsCard, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, useRef, useEffect } from "react";
-import { Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { preferences } from "../../shared/settings.ts";
 import { goalRead, goalChange, type GoalResponse } from "../../shared/rpc/goals.ts";
+import { goalStateLabel } from "../../shared/goals/display.ts";
 import { GoalProgress } from "./progress.tsx";
 import { reportedCount } from "../../shared/goals/model.ts";
 import { Question, Result, StepProgress, useStalled } from "./activity.tsx";
@@ -124,6 +125,37 @@ function ScopeChanges({ goal, c, busy, submit, writable }: { goal: Detail; writa
   );
 }
 
+function GoalNotice({ c, goal, message }: { c: Palette; goal: Detail; message: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const saved = goal.message && goal.message !== message ? goal.message : "";
+  const secondary = goal.stale && !!message && !!saved && !goal.nativeStart;
+  if (!message && !saved) return null;
+  return (
+    <View style={{ gap: 4 }}>
+      {!!message && (
+        <Text selectable style={{ color: c.foregroundMuted }}>
+          {message}
+        </Text>
+      )}
+      {secondary && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          onPress={() => setExpanded(!expanded)}
+          style={{ alignSelf: "flex-start", paddingVertical: 5 }}
+        >
+          <Text style={{ color: c.foreground, fontSize: 13 }}>{expanded ? "Hide last status" : "Show last status"}</Text>
+        </Pressable>
+      )}
+      {!!saved && (!secondary || expanded) && (
+        <Text selectable style={{ color: c.foregroundMuted }}>
+          {saved}
+        </Text>
+      )}
+    </View>
+  );
+}
+
 function RecordView({
   c,
   data,
@@ -163,17 +195,17 @@ function RecordView({
             <Text accessibilityRole="header" selectable style={{ ...heading, fontSize: 18 }}>
               {goal.title}
             </Text>
-            <GoalProgress c={c} goal={{ ...goal, reported: reportedCount(goal.criteria) }} />
+            {!goal.stale && <GoalProgress c={c} goal={{ ...goal, reported: reportedCount(goal.criteria) }} />}
           </>
         )}
         <Text style={muted}>
-          {goal.stale ? "Last known status" : "Updated"} · {date(goal.updatedAt)}
+          {goal.stale ? goalStateLabel(goal) + " · Last update" : "Updated"} · {date(goal.updatedAt)}
         </Text>
       </View>
+      <GoalNotice key={goal.revision} c={c} goal={goal} message={data.message} />
       <Question key={JSON.stringify([goal.id, goal.question])} goal={goal} c={c} busy={busy} submit={submit} writable={writable} />
       {goal.response?.delivery === "sent" && !final && <Text style={muted}>Answer sent · {goal.response.answer}</Text>}
       {!!goal.step && !goal.stale && !final && <Text style={{ color: c.foregroundMuted }}>{goal.step}</Text>}
-      {!!goal.message && goal.message !== data.message && <Text style={{ color: c.statusWarning }}>{goal.message}</Text>}
       <Text selectable style={{ color: c.foreground }}>
         {goal.scope.objective}
       </Text>
@@ -292,8 +324,8 @@ function RecordView({
           {goal.prUrl}
         </Text>
       )}
-      {goal.scope.requiresCode !== false && !goal.head && !final && goal.state !== "draft" && goal.id !== "observed" && (
-        <Text style={{ color: c.statusWarning }}>Commit your changes and make sure the working tree is clean. Then select Verify.</Text>
+      {actions.verify && goal.scope.requiresCode !== false && !goal.head && goal.state !== "draft" && goal.id !== "observed" && (
+        <Text style={{ color: c.foregroundMuted }}>Commit your changes and make sure the working tree is clean. Then select Verify.</Text>
       )}
       {!goal.criteria.length && <Text style={muted}>Add at least one criterion so Paseo Goals can verify this goal.</Text>}
       {goal.criteria.map((item) => (
@@ -434,7 +466,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProp
           These details may be out of date. Refresh the goal.
         </Text>
       )}
-      {!!data.message && (
+      {(form || !goal) && !!data.message && (
         <Text selectable style={{ color: c.statusWarning }}>
           {data.message}
         </Text>

@@ -5,7 +5,7 @@ import type { GoalSummary } from "../../shared/goals/model.ts";
 
 type Props = { c: PluginSurfaceProps["theme"]["colors"]; goal: GoalSummary };
 
-export function ProgressBar({ c, goal }: Props) {
+function ProgressBar({ c, goal }: Props) {
   const progress = goalProgress(goal);
   if (!progress) return null;
   const { confirmed, reported, total } = progress;
@@ -25,7 +25,7 @@ export function ProgressBar({ c, goal }: Props) {
 export function GoalProgress({ c, goal }: Props) {
   return (
     <View style={{ gap: 5 }}>
-      <Text style={{ color: goal.stale ? c.statusWarning : goal.state === "verified" ? c.statusSuccess : c.foreground }}>
+      <Text style={{ color: goal.stale ? c.foregroundMuted : goal.state === "verified" ? c.statusSuccess : c.foreground }}>
         {[goalStateLabel(goal), goalCountLabel(goal)].filter(Boolean).join(" · ")}
       </Text>
       <ProgressBar c={c} goal={goal} />

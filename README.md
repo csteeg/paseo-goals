@@ -11,7 +11,7 @@ paseo plugin install git:csteeg/paseo-goals
 ```
 
 1. **Smart** is the default for new hosts. Paseo Goals assumes it manages ordinary chats. You can change the mode under **Settings → Paseo Goals**. Existing mode and verification choices are preserved.
-2. Open a fresh interactive chat. Choose **Goal** near the message box to enter a goal, or ask the agent to track a task in Smart mode. For example, ask it to compare two approaches, list assumptions and recommend one without editing any files.
+2. Open a fresh interactive chat. Select the flag with **+** near the message box to enter a goal, or ask the agent to track a task in Smart mode. For example, ask it to compare two approaches, list assumptions and recommend one without editing any files.
 3. For a non-code result, turn off the clean-commit requirement. For code, confirm evidence on the commit you actually checked. A changed commit or a dirty worktree requires rechecking.
 4. Open **Goals** in the sidebar. Select an entry to review evidence, see changes, pause, resume or return to its agent. The **Needs attention** filter highlights questions, conflicts and pending checks.
 
@@ -35,9 +35,11 @@ A board entry records a request. In a Codex or Claude Code chat, check its statu
 
 ## Progress in chat
 
-Look above the message box for the goal title and a count of confirmed criteria. On wider screens the current step or a question appears next to the title when space allows. Select the count or title to open the full goal, review evidence or change its status. An empty session shows **Goal**.
+Select the flag above the message box to see the goal title, status, next step and evidence. **+** opens an empty session's goal panel. **…** means a change is pending. **—** means there is no current progress to show, for example when the provider status is out of date. Open **Show last status** to see a previous message if the current check also returned a message.
 
-The bar uses solid color for confirmed criteria and a lighter segment for evidence reported by the agent that still needs a check. The bar tracks criteria. The remaining work may take more or less time than the completed work. **3/3** can still need review. Only **Verified** means verification passed. An out-of-date goal or a goal without criteria has no bar.
+The flag shows the percentage of the execution plan completed, including partial steps. Without a plan it uses the percentage of confirmed criteria. A verified goal shows **100%**. **?** marks a question and **!** marks a blocked step, limit or inactivity warning. A full plan can still need review. Open the flag to check verification.
+
+The criteria bar uses solid color for confirmed criteria and a lighter segment for evidence reported by the agent that still needs a check. The bar tracks criteria. The remaining work may take more or less time than the completed work. **3/3** can still need review. Only **Verified** means verification passed. An out-of-date goal or a goal without criteria has no bar.
 
 ### Execution steps and inactivity
 
@@ -73,7 +75,7 @@ Set `question` to `null` when resolved. Before finishing, include a `report` wit
 
 ## How the board updates
 
-The board and visible chat tabs subscribe to the same live feed of saved goals on the selected host. Each tab uses Paseo's agent ID directly. The session indicator and chat footer share a subscription that only receives changes to that session and C4 availability. Creating or updating a goal with the Goal button or `paseo_goal` pushes a new snapshot. The plugin loads its own records once and shares the snapshot across subscribers. It does not scan all chats. A standalone `/goal` command outside this plugin can be visible in the original chat without becoming a board entry. Provider state is checked after a turn and when the goal is opened or refreshed.
+The board and visible chat tabs subscribe to the same live feed of saved goals on the selected host. Each tab uses Paseo's agent ID directly. The session indicator and chat footer share a subscription that only receives changes to that session and C4 availability. Creating or updating a goal with the flag or `paseo_goal` pushes a new snapshot. The plugin loads its own records once and shares the snapshot across subscribers. It does not scan all chats. A standalone `/goal` command outside this plugin can be visible in the original chat without becoming a board entry. Provider state is checked after a turn and when the goal is opened or refreshed.
 
 The interface and built-in instructions are in English. Requests, story content, existing evidence and agent messages keep their original language.
 

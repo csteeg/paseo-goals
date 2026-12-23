@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { goalToolNames } from "../../shared/goals/routing.ts";
 import { defineAgentTool, type PluginServerContext, type PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { z } from "zod";
@@ -6,7 +7,7 @@ import { goalChange, goalRead, goalsWatch } from "../../shared/rpc/goals.ts";
 import { goalAction, type GoalMode } from "../../shared/goals/model.ts";
 import { eligible, instruction, toolName, targetOf } from "./policy.ts";
 import { Goals, reason, type GoalDeps } from "./service.ts";
-import { requireGoal } from "./state.ts";
+import { terminal, requireGoal } from "./state.ts";
 
 const read = z.object({ kind: z.literal("read") });
 function toolInput(mode: GoalMode) {
@@ -54,6 +55,9 @@ function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string) {
                 scope: g.scope,
                 criteria: g.criteria,
                 step: g.step,
+                plan: g.story ? undefined : g.plan,
+                choices: g.choices,
+                report: g.report,
                 question: g.question,
                 message: g.message,
                 verification: g.verification,
@@ -123,13 +127,21 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
   async function snapshot() {
     const settings = await deps.settings();
     if (settings.goalMode !== "off") await goals.init();
-    return { goals: settings.goalMode === "off" ? [] : goals.summaries(), c4Available };
+    const list = settings.goalMode === "off" ? [] : goals.summaries();
+    const sessions = new Map<string, (typeof list)[number]>();
+    // Repository order is newest first. An open goal wins over newer history.
+    for (const g of list) {
+      const last = sessions.get(g.agentId);
+      if (!last || (terminal(last) && !terminal(g))) sessions.set(g.agentId, g);
+    }
+    return { board: { goals: list, c4Available }, sessions };
   }
   let feed: ReturnType<typeof snapshot> | undefined;
   goals.listen(() => {
     feed = undefined;
   });
-  server.handle(goalsWatch, (_input, { push, signal, paseo }) => {
+  server.handle(goalsWatch, ({ agentId, includePlan }, { push, signal, paseo }) => {
+    let last: unknown;
     host = paseo;
     let busy = false,
       pending = false;
@@ -144,7 +156,22 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
           pending = false;
           const current = (feed ??= snapshot());
           const event = await current;
-          if (!closed && !signal.aborted && current === feed) await push(event);
+          if (!closed && !signal.aborted && current === feed) {
+            if (!agentId) await push(event.board);
+            else {
+              const goal = event.sessions.get(agentId);
+              const row = {
+                goals: goal ? [goal] : [],
+                c4Available: event.board.c4Available,
+                result: goal ? goals.result(goal.id) : undefined,
+                plan: goal && includePlan ? goals.currentPlan(goal.id) : undefined,
+              };
+              if (!isDeepStrictEqual(row, last)) {
+                await push(row);
+                last = row;
+              }
+            }
+          }
         } while (pending && !signal.aborted && !closed);
       } catch {
         feed = undefined;

@@ -1,6 +1,6 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -450,4 +450,194 @@ test("The board and composers share snapshots and receive changes without scanni
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(summaries.mock.callCount(), 2);
   for (const events of subscribers) assert.deepEqual(events, ["empty", start.scope.title]);
+});
+
+test("A human answer goes to its own session once, including after reload and concurrent clicks", async (t) => {
+  const f = await setup(t);
+  await f.apply(start);
+  const question = await f.apply({ kind: "step", step: "Choose format", question: "Which format?", choices: ["PDF", "HTML"] });
+  const sent: string[] = [];
+  const ref = f.host.agents.ref("test");
+  Object.assign(f.host.agents, {
+    ref: (id: string) => {
+      assert.equal(id, "test");
+      return {
+        ...ref,
+        queue: { list: async () => ({ held: false, items: [] }) },
+        send: async (text: string) => {
+          sent.push(text);
+        },
+      };
+    },
+  });
+  const req = {
+    agentId: "test",
+    id: question.id,
+    revision: question.revision,
+    requestId: "click",
+    action: { kind: "answer" as const, answer: "HTML" },
+  };
+  const nonce = f.goals.opened("test", false);
+  await assert.rejects(f.goals.change(f.host, req, { nonce, mode: "smart" }));
+  const results = await Promise.allSettled([f.goals.change(f.host, req), f.goals.change(f.host, { ...req, requestId: "other" })]);
+  assert.deepEqual(
+    results.map((r) => r.status),
+    ["fulfilled", "rejected"],
+  );
+  const retry = await new Goals(f.deps).change(f.host, req);
+  assert.equal(retry.goal?.question, null);
+  assert.equal(retry.goal?.response?.delivery, "sent");
+  assert.deepEqual(retry.goal?.choices, []);
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0]!.includes("HTML") && !sent[0]!.includes("Which format?"));
+});
+
+test("Changed, foreign and read-only questions cannot be answered. Uncertain delivery never replays", async (t) => {
+  const f = await setup(t);
+  await f.apply(start);
+  const old = await f.apply({ kind: "step", step: "Choose", question: "First?" });
+  const fresh = await f.apply({ kind: "step", step: "Choose", question: "Second?" });
+  const req = {
+    agentId: "test",
+    id: fresh.id,
+    revision: fresh.revision,
+    requestId: "answer",
+    action: { kind: "answer" as const, answer: "/goal clear" },
+  };
+  const ref = f.host.agents.ref("test");
+  let held = true;
+  const sent: string[] = [];
+  Object.assign(f.host.agents, {
+    ref: () => ({
+      ...ref,
+      queue: { list: async () => ({ held, items: [] }) },
+      send: async (text: string) => {
+        sent.push(text);
+        throw Error("uncertain");
+      },
+    }),
+  });
+  await assert.rejects(f.goals.change(f.host, { ...req, revision: old.revision }));
+  await assert.rejects(f.goals.change(f.host, req));
+  held = false;
+  f.prefs.goalMode = "monitor";
+  await assert.rejects(f.goals.change(f.host, req));
+  f.prefs.goalMode = "smart";
+  f.native.threadId = "replacement";
+  await assert.rejects(f.goals.change(f.host, req));
+  f.native.threadId = "session";
+  await assert.rejects(f.goals.change(f.host, { ...req, action: { kind: "answer", answer: "password=secretvalue" } }));
+  assert.equal(sent.length, 0);
+  const uncertain = await f.goals.change(f.host, req);
+  assert.equal(uncertain.goal?.response?.delivery, "unknown");
+  const restart = new Goals(f.deps);
+  await restart.change(f.host, req);
+  await assert.rejects(restart.change(f.host, { ...req, revision: uncertain.goal!.revision, requestId: "again" }));
+  assert.equal(sent.length, 1);
+  assert.ok(!sent[0]!.startsWith("/"));
+});
+
+test("Per-step progress is distinct from evidence, survives reload and ignores repeated updates", async (t) => {
+  const f = await setup(t);
+  await f.apply(start);
+  const action: GoalAction = {
+    kind: "step",
+    step: "Build",
+    question: null,
+    plan: [
+      { title: "Plan", status: "done" },
+      { title: "Build", status: "doing", progress: 40 },
+      { title: "Check", status: "todo" },
+    ],
+  };
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const g = await f.apply(action);
+  t.mock.timers.tick(1000);
+  const repeat = await f.apply(action);
+  assert.equal(repeat.progressAt, g.progressAt);
+  assert.notEqual(repeat.updatedAt, g.updatedAt);
+  const next = await f.apply({ ...action, plan: [{ title: "Build", status: "blocked", progress: 70 }] });
+  assert.notEqual(next.progressAt, g.progressAt);
+  assert.equal(next.confirmed, 0);
+  const fresh = new Goals(f.deps);
+  await fresh.init();
+  assert.deepEqual(fresh.summaries()[0]?.steps, { done: 0, total: 1, blocked: 1, partial: 0.7 });
+  assert.equal(fresh.summaries()[0]?.reported, 0);
+  assert.equal(fresh.summaries()[0]?.progressAt, next.progressAt);
+  await assert.rejects(f.apply({ ...action, plan: [{ title: "Build", status: "doing", progress: 100 }] }));
+  await assert.rejects(f.apply({ ...action, choices: ["No question"] }));
+});
+
+test("A completion card retains relative file names and verification without leaking into board summaries", async (t) => {
+  const f = await setup(t);
+  const g = await f.apply(start);
+  const step = { kind: "step" as const, step: "Delivered", question: null };
+  await writeFile(join(f.folder, "report.txt"), "private contents");
+  if (process.platform !== "win32") {
+    await symlink(join(f.folder, "report.txt"), join(f.folder, "link"));
+    await assert.rejects(f.apply({ ...step, report: { summary: "Done", files: ["link"] } }));
+  }
+  for (const file of ["../report.txt", "C:\\report.txt", "/etc/passwd", "goals-v1", "missing.txt", "a/../report.txt"]) {
+    await assert.rejects(f.apply({ ...step, report: { summary: "Done", files: [file] } }));
+  }
+  await f.apply({ ...step, report: { summary: "Two approaches compared", files: ["report.txt", "report.txt"] } });
+  await f.apply({ kind: "finish" });
+  assert.equal(f.goals.result(g.id), undefined);
+  await f.apply({ kind: "confirm", criterionId: g.criteria[0]!.id, note: "Reviewed" });
+  const restored = new Goals(f.deps);
+  await restored.init();
+  const result = restored.result(g.id);
+  assert.equal(result?.verification, "basic");
+  assert.deepEqual(result?.report?.files, ["report.txt"]);
+  assert.ok(!JSON.stringify(result).includes("private contents"));
+  assert.ok(!JSON.stringify(restored.summaries()).includes("report.txt"));
+});
+
+test("Scoped subscriptions skip unrelated changes and deliver the latest result without fetching the provider", async (t) => {
+  const f = await setup(t);
+  f.prefs.verification = "off";
+  const stop = new AbortController();
+  const rows: { goals: { state: string }[]; result?: { verification: string } }[] = [];
+  let subscribe: (input: { agentId: string }, ctx: object) => void = () => assert.fail();
+  const engine = registerGoals(
+    {
+      addHook() {},
+      handle(rpc: { name: string }, fn: typeof subscribe) {
+        if (rpc.name === "goals.watch") subscribe = fn;
+      },
+    } as unknown as PluginServerContext,
+    f.deps,
+  );
+  t.after(() => {
+    stop.abort();
+    engine.stop();
+  });
+  let other = 0;
+  const ctx = { signal: stop.signal, paseo: f.host };
+  subscribe({ agentId: "test" }, { ...ctx, push: async (row: (typeof rows)[number]) => rows.push(row) });
+  subscribe({ agentId: "other" }, { ...ctx, push: async () => other++ });
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  await engine.goals.init();
+  await tick();
+  const created = await engine.goals.change(f.host, { agentId: "test", requestId: "create", revision: 0, action: start });
+  await tick();
+  await engine.goals.change(f.host, {
+    agentId: "test",
+    requestId: "finish",
+    id: created.goal!.id,
+    revision: created.goal!.revision,
+    action: { kind: "finish" },
+  });
+  await tick();
+  const read = t.mock.fn(f.deps.read!);
+  f.deps.read = read;
+  engine.goals.notify();
+  await tick();
+  assert.equal(read.mock.callCount(), 0);
+  assert.equal(other, 1);
+  assert.deepEqual(
+    rows.map((row) => row.goals[0]?.state),
+    [undefined, "active", "completed"],
+  );
+  assert.equal(rows[2]?.result?.verification, "off");
 });

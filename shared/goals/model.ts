@@ -25,8 +25,27 @@ export const goalSummary = z.object({
   revision: z.number(),
   native: z.boolean(),
 });
-// Only the live client feed needs this count. Keep storage and the C4 contract unchanged.
-export const liveGoal = goalSummary.extend({ reported: z.number().int().nonnegative().optional() });
+export const verificationMode = z.enum(["off", "basic", "independent", "strict"]);
+const percent = z.number().int().min(0).max(100).optional();
+const planItem = z.object({
+  title: text(160),
+  status: z.enum(["todo", "doing", "done", "blocked"]),
+  progress: percent.describe("Measured percent for a running step. Only done closes a step."),
+});
+const choices = z.array(text(160)).max(5);
+const deliverables = z.object({ summary: text(600), files: z.array(text(260)).max(12) });
+export const resultCard = z.object({
+  verification: verificationMode,
+  approved: z.boolean(),
+  report: deliverables.nullable(),
+  commit: z.string().nullable(),
+});
+export type ResultCard = z.infer<typeof resultCard>;
+export const liveGoal = goalSummary.extend({
+  reported: z.number().int().nonnegative().optional(),
+  progressAt: z.string().optional(),
+  steps: z.object({ done: z.number(), total: z.number(), blocked: z.number(), partial: z.number() }).optional(),
+});
 export type GoalSummary = z.infer<typeof liveGoal>;
 export const goalScope = z.object({
   title: text(160),
@@ -56,7 +75,6 @@ export const goalVersion = z.object({
   criteria: z.array(criterion),
   revision: z.number(),
 });
-export const verificationMode = z.enum(["off", "basic", "independent", "strict"]);
 export const verdict = z.strictObject({ criterionId: text(80), result: z.enum(["pass", "fail", "unknown"]), finding: text(600) });
 export const report = z.strictObject({ items: z.array(verdict).min(1).max(81) });
 export const audit = z.object({
@@ -70,11 +88,18 @@ export const audit = z.object({
   message: z.string(),
 });
 export const goalDetail = goalSummary.extend({
+  progressAt: z.string().optional(),
+  choices: choices.default([]),
+  response: z
+    .object({ question: text(300), answer: text(600), delivery: z.enum(["unknown", "sent"]) })
+    .nullable()
+    .default(null),
+  report: deliverables.nullable().default(null),
   verification: verificationMode.default("basic"),
   audit: audit.nullable().default(null),
   repairs: z.number().int().nonnegative().default(0),
   pendingScope: goalScope.nullable(),
-  plan: z.array(z.object({ title: z.string(), status: z.string() })),
+  plan: z.array(z.object({ title: z.string(), status: z.string(), progress: percent })),
   scope: goalScope,
   original: z.string(),
   criteria: z.array(criterion),
@@ -90,8 +115,16 @@ export type GoalDetail = z.infer<typeof goalDetail>;
 export const goalAction = z.discriminatedUnion("kind", [
   z.object({ kind: z.enum(["create", "propose"]), scope: goalScope, original: text(2000) }),
   z.object({ kind: z.literal("revise"), scope: goalScope, reason: text(300) }),
-  z.object({ kind: z.literal("step"), step: text(240), question: text(300).nullable() }),
+  z.object({
+    kind: z.literal("step"),
+    step: text(240),
+    question: text(300).nullable(),
+    choices: choices.optional().describe("Up to five distinct answers to the question. Omit for free text."),
+    plan: z.array(planItem).max(30).optional().describe("Full current list of execution steps for a personal goal. Omit to keep the plan."),
+    report: deliverables.optional().describe("Outcome and workspace-relative file paths. Use an empty files array for text-only work."),
+  }),
   z.object({ kind: z.enum(["confirm", "reject", "evidence"]), criterionId: text(80), note: text(600) }),
+  z.object({ kind: z.literal("answer"), answer: text(600) }),
   z.object({ kind: z.literal("mode"), mode: goalMode.nullable() }),
   z.object({
     kind: z.enum([

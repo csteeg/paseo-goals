@@ -24,7 +24,7 @@ const changed = "The session or goal changed. Refresh its status.";
 const uncertain = "Delivery was not confirmed. Check the native goal before continuing.";
 const unknown = (base: NativeSnapshot, reason: string): NativeSnapshot => ({ ...base, ...absent, state: "unknown", reason });
 
-async function bounded<T>(pending: Promise<T>) {
+export async function bounded<T>(pending: Promise<T>) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([

@@ -7,13 +7,14 @@ import { preferences } from "../../shared/settings.ts";
 import { goalRead, goalChange, type GoalResponse } from "../../shared/rpc/goals.ts";
 import { GoalProgress } from "./progress.tsx";
 import { reportedCount } from "../../shared/goals/model.ts";
-import { goalQuestion } from "../../shared/goals/display.ts";
+import { Question, Result, StepProgress, useStalled } from "./activity.tsx";
+import { completion, countSteps } from "../../shared/goals/activity.ts";
 import type { Criterion, GoalAction, GoalDetail as Detail, GoalMode } from "../../shared/goals/model.ts";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 type Palette = PluginSurfaceProps["theme"]["colors"];
 import { Action, Field, row, type Controls } from "./controls.tsx";
 import { GoalEditor } from "./editor.tsx";
-import { useGoals } from "./use-goals.ts";
+import { useGoalFeed, useGoals } from "./use-goals.ts";
 import { criteriaDiff, forAgent, goalControls, released, scopeDiff, terminal } from "./view.ts";
 import { modes } from "./settings.tsx";
 
@@ -140,7 +141,8 @@ function RecordView({
   const writable = actions.mutable;
   const canEdit =
     writable && !final && !goal.pendingScope && !goal.incoming && ["active", "draft", "review", "paused", "blocked"].includes(goal.state);
-  const question = goalQuestion(goal);
+  const result = completion(goal);
+  const steps = countSteps(goal.plan);
   const canConfirm = !goal.stale && (goal.scope.requiresCode === false || !!goal.head);
   const command = (label: string, action: GoalAction, primary = false) => (
     <Action c={c} label={label} primary={primary} disabled={busy} onPress={() => void submit(action)} />
@@ -153,19 +155,22 @@ function RecordView({
           {!goal.native && " · Tracking only"}
           {goal.seconds != null && " · " + duration(goal.seconds)}
         </Text>
-        <Text accessibilityRole="header" selectable style={{ ...heading, fontSize: 18 }}>
-          {goal.title}
-        </Text>
-        <GoalProgress c={c} goal={{ ...goal, reported: reportedCount(goal.criteria) }} />
+        {result ? (
+          <Result goal={{ ...goal, reported: reportedCount(goal.criteria) }} result={result} c={c} />
+        ) : (
+          <>
+            <Text accessibilityRole="header" selectable style={{ ...heading, fontSize: 18 }}>
+              {goal.title}
+            </Text>
+            <GoalProgress c={c} goal={{ ...goal, reported: reportedCount(goal.criteria) }} />
+          </>
+        )}
         <Text style={muted}>
           {goal.stale ? "Last known status" : "Updated"} · {date(goal.updatedAt)}
         </Text>
       </View>
-      {question && (
-        <Text selectable style={{ ...heading, color: c.statusWarning }}>
-          Waiting for you · {question}
-        </Text>
-      )}
+      <Question key={JSON.stringify([goal.id, goal.question])} goal={goal} c={c} busy={busy} submit={submit} writable={writable} />
+      {goal.response?.delivery === "sent" && !final && <Text style={muted}>Answer sent · {goal.response.answer}</Text>}
       {!!goal.step && !goal.stale && !final && <Text style={{ color: c.foregroundMuted }}>{goal.step}</Text>}
       {!!goal.message && goal.message !== data.message && <Text style={{ color: c.statusWarning }}>{goal.message}</Text>}
       <Text selectable style={{ color: c.foreground }}>
@@ -259,12 +264,15 @@ function RecordView({
           </View>
         </View>
       )}
-      {!!goal.plan.length && (
+      {!goal.stale && steps && (
         <View style={{ gap: 4 }}>
-          <Text style={heading}>Plan</Text>
+          <Text style={heading}>Execution plan</Text>
+          <StepProgress c={c} steps={steps} />
           {goal.plan.map((item, i) => (
             <Text key={i} style={{ color: c.foreground }}>
-              {planStatus[item.status] ?? item.status} · {item.title}
+              {planStatus[item.status] ?? item.status}
+              {(item.status === "doing" || item.status === "blocked") && item.progress != null ? " · " + item.progress + "%" : ""} ·{" "}
+              {item.title}
             </Text>
           ))}
         </View>
@@ -358,8 +366,9 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProp
   const [editor, setEditor] = useState<"new" | Detail | null>(null);
   const data = details.data;
   const goal = data?.goal;
-  const goals = useGoals(hostId);
+  const { goals, plan } = useGoalFeed(hostId, agentId);
   const live = id ? goals.find((g) => g.id === id) : forAgent(goals, agentId);
+  const stalled = useStalled(live ? [live] : [], settings.status === "ready" ? settings.values.stallMinutes : 0);
   const refresh = details.refetch;
   useEffect(() => {
     if (mode !== "off" && !busy && live && (!goal || live.id !== goal.id || live.revision > goal.revision)) void refresh();
@@ -413,6 +422,11 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProp
           <Action c={c} label="Open session" onPress={() => openAgent({ agentId, serverId: hostId })} />
         </View>
       )}
+      {live && stalled.has(live.id) && (
+        <Text style={{ color: c.statusWarning }}>
+          No recent progress. Last change {date(live.progressAt ?? live.updatedAt)}. Check the session before intervening.
+        </Text>
+      )}
       {details.isError && !error && (
         <Text accessibilityRole="alert" selectable style={{ color: c.statusDanger }}>
           These details may be out of date. Refresh the goal.
@@ -441,7 +455,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent }: ViewProp
           key={goal.id}
           {...controls}
           data={data}
-          goal={goal}
+          goal={goal.story && live?.id === goal.id && live.revision === goal.revision && plan ? { ...goal, step: live.step, plan } : goal}
           newGoal={newAllowed ? () => setEditor("new") : null}
           edit={() => setEditor(goal)}
         />

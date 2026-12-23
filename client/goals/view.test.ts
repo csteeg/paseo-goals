@@ -1,3 +1,4 @@
+import { attention } from "../../shared/goals/activity.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -139,4 +140,26 @@ test("a verified native goal must be cleared before deleting history or starting
   const local = { ...goal, native: false };
   assert.ok(released(local));
   assert.ok(goalControls(local, true, false).deleteHistory);
+});
+
+test("Only active goals without pending questions have an inactivity deadline", () => {
+  const active = { ...first, updatedAt: "2026-01-03T11:29:00Z", progressAt: "2026-01-03T11:00:00Z" };
+  const due = Date.parse("2026-01-03T11:30:00Z");
+  const waiting = { ...active, id: "waiting", question: "Which option?" };
+  const ignored = [
+    waiting,
+    { ...active, stale: true },
+    { ...active, steps: { total: 1, done: 0, partial: 0, blocked: 1 } },
+    ...(["paused", "limited", "verified", "review", "draft", "pending", "conflict", "stopped", "blocked", "completed"] as const).map(
+      (state) => ({ ...active, state }),
+    ),
+  ];
+  assert.equal(attention(ignored, 30, due).stalled.size, 0);
+  assert.equal(attention([active], 30, due - 1).next, due);
+  assert.ok(attention([active], 30, due).stalled.has(active.id));
+  assert.equal(attention([active], 0, due).next, Infinity);
+  assert.equal(attention([active], 0, due).stalled.size, 0);
+  assert.equal(sessionStatus(active, true).label, "No progress · 2/3");
+  assert.equal(sessionStatus(waiting, true).label, "Needs input · 2/3");
+  assert.equal(sessionStatus({ ...active, steps: { done: 0, total: 1, partial: 0, blocked: 1 } }).label, "Step blocked · 2/3");
 });

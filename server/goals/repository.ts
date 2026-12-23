@@ -44,6 +44,9 @@ export class GoalRepository {
     for (const g of found) this.entries.set(g.id, g);
     this.ordered = undefined;
   }
+  get(id: string) {
+    return this.entries.get(id);
+  }
   all() {
     return (this.ordered ??= Array.from(this.entries.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
   }

@@ -29,9 +29,41 @@ Look above the message box for the goal title and a count of confirmed criteria.
 
 The bar uses solid color for confirmed criteria and a lighter segment for evidence reported by the agent that still needs a check. The bar tracks criteria. The remaining work may take more or less time than the completed work. **3/3** can still need review. Only **Verified** means verification passed. An out-of-date goal or a goal without criteria has no bar.
 
+### Execution steps and inactivity
+
+The execution plan has its own bar on the board and in the goal details. Each step has equal weight. The lighter segment represents partial progress reported for running or blocked steps. Only a **Done** step counts as finished. A plan update never confirms an acceptance criterion. C4 owns linked story plans.
+
+**Needs attention** includes blocked steps and active goals that have gone 30 minutes without a meaningful update. Choose **Warn when progress stops** in Settings to use 15, 30, 60 or 120 minutes, or turn the warning off. A long-running job can be healthy while silent. Check the original session before taking action. The client sets a local timer for the next deadline. No background job polls chats or restarts work.
+
+### Answering questions
+
+Open a goal marked **Needs input**. Select one of the proposed answers to send it immediately, or type your own and choose **Send answer**. The plugin sends the answer to the original session and queues it behind a running turn. An existing queue must clear first. Check the original chat if delivery is uncertain. The plugin never retries an uncertain send automatically.
+
+### Results
+
+A completed goal displays a result card in the goal details. On clients with a chat footer, the card also appears below the conversation while that goal is current. The card distinguishes verified results from completion with verification off. It shows the verification level, criteria, commit when available, and any summary and files the agent reported. File names are selectable. Paths are checked in the workspace at report time. The card does not store or serve file contents.
+
+Reopen existing chats after updating the plugin so the agent receives the new tool schema and instructions. The agent can update a personal plan, ask a question or provide a final report with the `step` action of `paseo_goal`. Omit the plan to keep it. For example, an update during a comparison might use this action.
+
+```json
+{
+  "kind": "step",
+  "step": "Compare the remaining options",
+  "question": "Which format should I deliver?",
+  "choices": ["Short memo", "Detailed report"],
+  "plan": [
+    { "title": "Collect sources", "status": "done" },
+    { "title": "Compare options", "status": "doing", "progress": 50 },
+    { "title": "Write recommendation", "status": "todo" }
+  ]
+}
+```
+
+Set `question` to `null` when resolved. Before finishing, include a `report` with a `summary` and an array of up to twelve workspace-relative `files`. Use an empty array for text-only work.
+
 ## How the board updates
 
-The board and visible chat tabs subscribe to the same live feed of saved goals on the selected host. Each tab uses Paseo's agent ID directly. Creating or updating a goal with the Goal button or `paseo_goal` pushes a new snapshot. The plugin loads its own records once and shares the snapshot across subscribers. It does not scan all chats. A standalone `/goal` command outside this plugin can be visible in the original chat without becoming a board entry. Provider state is checked after a turn and when the goal is opened or refreshed.
+The board and visible chat tabs subscribe to the same live feed of saved goals on the selected host. Each tab uses Paseo's agent ID directly. The session indicator and chat footer share a subscription that only receives changes to that session and C4 availability. Creating or updating a goal with the Goal button or `paseo_goal` pushes a new snapshot. The plugin loads its own records once and shares the snapshot across subscribers. It does not scan all chats. A standalone `/goal` command outside this plugin can be visible in the original chat without becoming a board entry. Provider state is checked after a turn and when the goal is opened or refreshed.
 
 The interface and built-in instructions are in English. Requests, story content, existing evidence and agent messages keep their original language.
 

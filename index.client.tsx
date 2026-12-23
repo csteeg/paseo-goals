@@ -16,6 +16,7 @@ import { addGoalComposer } from "./client/goals/composer.tsx";
 import { useGoals } from "./client/goals/use-goals.ts";
 import { GoalPanel } from "./client/goals/detail.tsx";
 import { shown } from "./client/goals/view.ts";
+import { StepProgress, useStalled } from "./client/goals/activity.tsx";
 import { GoalProgress } from "./client/goals/progress.tsx";
 import { goalStateLabel, goalActionLabel, goalQuestion } from "./shared/goals/display.ts";
 
@@ -105,9 +106,16 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
   const goals = useGoals(host.id);
   const [selected, select] = useState<string | null>(null);
   const [filter, setFilter] = useState<"open" | "attention" | "all">("open");
+  const stalled = useStalled(goals, settings.status === "ready" ? settings.values.stallMinutes : 0);
   const current = goals.find((g) => g.id === selected);
   const items = shown(goals, filter === "all" ? "all" : "open").filter(
-    (g) => filter !== "attention" || goalQuestion(g) || g.stale || ["review", "blocked", "conflict", "limited"].includes(g.state),
+    (g) =>
+      filter !== "attention" ||
+      stalled.has(g.id) ||
+      !!g.steps?.blocked ||
+      goalQuestion(g) ||
+      g.stale ||
+      ["review", "blocked", "conflict", "limited"].includes(g.state),
   );
   const buttons = [
     ["open", "Open"],
@@ -184,6 +192,12 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
                 {g.provider} · {new Date(g.updatedAt).toLocaleString("en-GB")}
               </Text>
               <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "600" }}>{g.title}</Text>
+              {stalled.has(g.id) && (
+                <Text style={{ color: c.statusWarning }}>
+                  No recent progress · Last change {new Date(g.progressAt ?? g.updatedAt).toLocaleString("en-GB")}
+                </Text>
+              )}
+              {g.steps && !g.stale && <StepProgress c={c} steps={g.steps} />}
               <GoalProgress c={c} goal={g} />
               {goalActionLabel(g) !== goalStateLabel(g) && (
                 <Text style={{ color: goalQuestion(g) ? c.statusWarning : c.foregroundMuted }}>{goalActionLabel(g)}</Text>

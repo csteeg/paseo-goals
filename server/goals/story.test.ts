@@ -327,6 +327,8 @@ test("G08: actual tool schemas, direct calls, session identity and reopening", a
     }
     const tool = result!.tool;
     assert.doesNotThrow(() => z.toJSONSchema(tool.input));
+    assert.ok(!tool.input.safeParse({ action: { kind: "answer", answer: "yes" } }).success);
+    assert.ok(tool.input.safeParse({ action: { kind: "step", step: "Choose", question: "Format?", choices: ["PDF", "HTML"] } }).success);
     assert.equal(tool.input.safeParse({ action: start }).success, mode === "smart" || mode === "always");
     assert.ok(tool.input.safeParse({ action: { ...start, kind: "propose" } }).success);
     for (const kind of ["delete", "resume", "confirm", "stop", "start", "mode", "acceptSource"]) {
@@ -501,4 +503,24 @@ test("Plan and CI notifications skip unrelated goals, Git, provider and acceptan
   assert.deepEqual(prepared, [7]);
   assert.equal(f.goals.summaries()[0]?.step, "Running unit tests");
   for (const probe of [read, checkout, story]) assert.equal(probe.mock.callCount(), 0);
+});
+
+test("Only the linked C4 plan contributes execution steps, including after completion", async (t) => {
+  const f = await fixture(t, "local");
+  f.agent.labels["c4-target"] = "AB#7";
+  await f.apply(start);
+  const tickets = [
+    { title: "Build", status: "done" },
+    { title: "Release", status: "doing" },
+  ];
+  f.deps.sources!.plan = () => ({ agentId: "other", tickets });
+  assert.equal(f.goals.summaries()[0]?.steps, undefined);
+  await assert.rejects(f.apply({ kind: "step", step: "Replace", question: null, plan: [{ title: "B", status: "done" }] }));
+  f.deps.sources!.plan = () => ({ agentId: "a", tickets });
+  assert.deepEqual(f.goals.summaries()[0]?.steps, { total: 2, done: 1, blocked: 0, partial: 0 });
+  assert.equal((await f.refresh()).confirmed, 0);
+  const review = await f.apply({ kind: "finish" });
+  for (const c of review.criteria) await f.apply({ kind: "confirm", criterionId: c.id, note: "checked" });
+  f.deps.sources!.plan = () => null;
+  assert.equal((await f.refresh()).plan.length, 2);
 });

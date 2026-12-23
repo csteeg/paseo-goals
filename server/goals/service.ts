@@ -1,10 +1,12 @@
+import { completion, countSteps } from "../../shared/goals/activity.ts";
+import { progressTime, recordStep } from "./activity.ts";
 import type { GoalSources, Host as Paseo, Preferences } from "./ports.ts";
 import type { z } from "zod";
 import { goalDetail, sameStory, type StoryKey, type GoalMode } from "../../shared/goals/model.ts";
 import type { goalChange, GoalResponse } from "../../shared/rpc/goals.ts";
 import { goalCheckout } from "../system.ts";
 import { agentAllowed, effectiveMode, eligible, sensitive, targetOf } from "./policy.ts";
-import { changeNative, readNative, type NativeSnapshot } from "./provider.ts";
+import { bounded, changeNative, readNative, type NativeSnapshot } from "./provider.ts";
 import { inspect, ready, validate } from "./verifier.ts";
 import { fingerprint } from "./state.ts";
 import { GoalRepository } from "./repository.ts";
@@ -115,12 +117,30 @@ export class Goals {
       (!nonce || nonce === this.sessions.get(id))
     );
   }
+  private readonly planActivity = new Map<string, string>();
+  private linkedPlan(g: SavedGoal) {
+    if (!g.story) return;
+    const plan = this.deps.sources?.plan(g.story.id);
+    if (plan?.agentId === g.agentId && (!plan.story || sameStory(plan.story, g.story))) return plan;
+  }
+  currentPlan(id: string) {
+    const g = this.repo.get(id);
+    return g && g.story && !terminal(g) ? (this.linkedPlan(g)?.tickets.map(({ title, status }) => ({ title, status })) ?? []) : undefined;
+  }
+  result(id: string) {
+    const g = this.repo.get(id);
+    return g && completion(g);
+  }
   summaries() {
     return this.repo.all().map((g) => {
       const summary = asSummary(g);
-      if (g.story && !terminal(g)) {
-        const plan = this.deps.sources?.plan(g.story.id);
-        if (plan?.agentId === g.agentId && plan.ticker && (!plan.story || sameStory(plan.story, g.story))) summary.step = plan.ticker;
+      const plan = terminal(g) ? undefined : this.linkedPlan(g);
+      summary.steps = countSteps(plan?.tickets ?? g.plan);
+      summary.progressAt = g.progressAt ?? g.updatedAt;
+      if (plan) {
+        summary.step = plan.ticker || summary.step;
+        const activity = this.planActivity.get(g.id);
+        if (activity && activity > summary.progressAt) summary.progressAt = activity;
       }
       return summary;
     });
@@ -155,6 +175,12 @@ export class Goals {
     g.updatedAt = now();
     g.revision++;
     recount(g);
+    if (terminal(g)) {
+      this.planActivity.delete(g.id);
+      const previous = this.repo.get(g.id);
+      if (previous && !terminal(previous)) g.plan = this.currentPlan(g.id) ?? g.plan;
+    }
+    g.progressAt = progressTime(this.repo.get(g.id), g, g.updatedAt);
     requireGoal((await this.deps.owned()) && !this.stopped, "Only the active Paseo Goals installation can save a goal.");
     await this.repo.save(g);
     this.notify(!!g.story);
@@ -231,9 +257,9 @@ export class Goals {
       write = false;
       message = "This native goal is managed outside Paseo Goals. Use the original session to manage it.";
     }
-    if (detail?.story) {
-      const plan = this.deps.sources?.plan(detail.story.id);
-      if (plan?.agentId === detail.agentId && (!plan.story || sameStory(plan.story, detail.story))) {
+    if (g && detail?.story && !terminal(detail)) {
+      const plan = this.linkedPlan(g);
+      if (plan) {
         detail.plan = plan.tickets.map(({ title, status }) => ({ title, status }));
         detail.step = plan.ticker || detail.step;
       }
@@ -441,6 +467,12 @@ export class Goals {
             g.title = scope.title;
             g.pendingScope = null;
           }
+          g.plan = [];
+          g.report = null;
+          g.step = "";
+          g.question = null;
+          g.choices = [];
+          g.response = null;
           assess(g, g.head, this.deps.sources?.checks(g.story, g.prUrl) ?? null, now());
           if (g.native && g.state === "active" && previous !== nativeObjective(g))
             queue(g, { kind: "revise", objective: nativeObjective(g) });
@@ -452,8 +484,52 @@ export class Goals {
         requireGoal(
           g.state === "active" || g.state === "blocked" || (g.state === "pending" && !g.dispatched && g.pending?.kind === "create"),
         );
-        g.step = a.step;
-        g.question = a.question;
+        await recordStep(g, a, cwd);
+      } else if (a.kind === "answer") {
+        requireGoal(
+          !via &&
+            !!g.question &&
+            !g.response &&
+            !g.pendingScope &&
+            !g.incoming &&
+            !g.stale &&
+            (g.state === "active" || g.state === "blocked"),
+          "This question is no longer available.",
+        );
+        const ref = p.agents.ref(agentId);
+        const queue = await ref.queue.list({ timeout: 3000 });
+        requireGoal(!queue.held && !queue.items.length, "Wait for the session queue to clear.");
+        const current = await this.context(p, agentId);
+        requireGoal(
+          matchesBinding(g, current.n) &&
+            current.target === target &&
+            (!g.story || same(g.story, this.deps.sources?.resolve(target))) &&
+            (g.native
+              ? current.n.id === g.nativeId && current.n.objective === g.nativeText && current.n.state === g.state
+              : !current.n.id && !current.n.objective && current.n.state !== "unknown"),
+          "The original session changed.",
+        );
+        // Reserve before delivery. A restart, timeout or repeated click must never send a second answer.
+        g.response = { question: g.question, answer: a.answer, delivery: "unknown" };
+        g.requests = [...g.requests.slice(-63), requestId];
+        requireGoal(await this.check(agentId, mode));
+        await this.save(g);
+        requireGoal(await this.check(agentId, mode));
+        try {
+          await bounded(
+            ref.send("My answer to the current goal question is " + JSON.stringify(a.answer), {
+              messageId: crypto.randomUUID(),
+              activeTurnBehavior: "queue",
+            }),
+          );
+        } catch {
+          return this.reply(g, mode, current.n, true, agentId);
+        }
+        g.response.delivery = "sent";
+        g.question = null;
+        g.choices = [];
+        await this.save(g);
+        return this.reply(g, mode, current.n, true, agentId);
       } else if (a.kind === "confirm" || a.kind === "reject" || a.kind === "evidence") {
         requireGoal(g.state !== "draft" && (a.kind !== "confirm" || oldHead === g.head), "Recheck the current code.");
         submitEvidence(g, a, now());
@@ -737,7 +813,13 @@ export class Goals {
     );
     for (const id of ids) {
       if (this.stopped) return;
+      const previous = sources.plan(id);
       await sources.prepare(id);
+      const next = sources.plan(id);
+      if (next && !same(previous, next)) {
+        for (const goal of this.repo.all())
+          if (!terminal(goal) && goal.story?.id === id && this.linkedPlan(goal)) this.planActivity.set(goal.id, now());
+      }
     }
     if (ids.size) this.notify(true);
   }

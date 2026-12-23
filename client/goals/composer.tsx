@@ -10,7 +10,9 @@ import { Pressable, Text, View } from "react-native";
 import { preferences } from "../../shared/settings.ts";
 import { GoalPanel } from "./detail.tsx";
 import { ProgressBar } from "./progress.tsx";
-import { useGoalFeed } from "./use-goals.ts";
+import { sessionFeed } from "./session-feed.ts";
+import { Result, useStalled } from "./activity.tsx";
+import type { ComponentType } from "react";
 import { forAgent, sessionKind, sessionStatus } from "./view.ts";
 
 function Content(props: PluginComposerPillPopoverProps) {
@@ -31,45 +33,82 @@ function Content(props: PluginComposerPillPopoverProps) {
   );
 }
 
-function SessionGoal({ host, agentId, theme, layout, openPopover, story }: PluginComposerPillItemProps & { story: boolean }) {
-  const { goals, c4Available } = useGoalFeed(host.id);
-  if (story && !c4Available) return null;
-  const goal = forAgent(goals, agentId);
-  const open = () => openPopover(Content);
-  if (!goal) return <ComposerPill icon="Target" label="Goal" title="Paseo Goal" onPress={open} />;
-
-  const c = theme.colors;
-  const { label, title, action, attention } = sessionStatus(goal);
-  // Paseo caps the native pill at 160 px. Give the objective its own space beside the counter.
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-      <ComposerPill icon={attention ? "CircleAlert" : "Target"} label={label} title={title} onPress={open} />
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={title}
-        onPress={open}
-        style={{ minWidth: 80, maxWidth: layout.compact ? 168 : 340, paddingVertical: 4, paddingHorizontal: 2, gap: 3 }}
-      >
-        <Text numberOfLines={1} style={{ color: c.foreground, fontWeight: "600", fontSize: 13 }}>
-          {goal.story && !layout.compact && <Text style={{ color: c.foregroundMuted }}>AB#{goal.story.id} · </Text>}
-          {goal.title}
-          {!!action && !layout.compact && (
-            <Text style={{ color: attention ? c.statusWarning : c.foregroundMuted, fontWeight: "400" }}> · {action}</Text>
-          )}
-        </Text>
-        <ProgressBar goal={goal} c={c} />
-      </Pressable>
-    </View>
-  );
-}
-
-function GoalComposer(props: PluginComposerPillItemProps) {
-  const settings = useSettings(preferences);
-  const kind = useAgent(props.agentId, (agent) => sessionKind(agent, props.host.id, props.workspaceId));
-  if (!kind || settings.status !== "ready" || settings.values.goalMode === "off") return null;
-  return <SessionGoal {...props} story={kind === "story"} />;
-}
+type FooterProps = Pick<PluginComposerPillItemProps, "host" | "agentId" | "theme">;
+type FooterApi = { addChatFooterItem?: (item: { id: string; Component: ComponentType<FooterProps> }) => () => void };
 
 export function addGoalComposer(client: PluginClientContext) {
-  return client.addComposerPillItem({ id: "paseo-goals", title: "Paseo Goal", Component: GoalComposer });
+  const useSession = sessionFeed(client);
+
+  function SessionGoal({
+    host,
+    agentId,
+    theme,
+    layout,
+    openPopover,
+    story,
+    minutes,
+  }: PluginComposerPillItemProps & { story: boolean; minutes?: number }) {
+    const { goals, c4Available } = useSession(host.id, agentId);
+    const stalled = useStalled(goals, minutes);
+    if (story && !c4Available) return null;
+    const goal = forAgent(goals, agentId);
+    const open = () => openPopover(Content);
+    if (!goal) return <ComposerPill icon="Target" label="Goal" title="Paseo Goal" onPress={open} />;
+
+    const c = theme.colors;
+    const { label, title, action, attention } = sessionStatus(goal, stalled.has(goal.id));
+    // Paseo caps the native pill at 160 px. Give the objective its own space beside the counter.
+    return (
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <ComposerPill icon={attention ? "CircleAlert" : "Target"} label={label} title={title} onPress={open} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={title}
+          onPress={open}
+          style={{ minWidth: 80, maxWidth: layout.compact ? 168 : 340, paddingVertical: 4, paddingHorizontal: 2, gap: 3 }}
+        >
+          <Text numberOfLines={1} style={{ color: c.foreground, fontWeight: "600", fontSize: 13 }}>
+            {goal.story && !layout.compact && <Text style={{ color: c.foregroundMuted }}>AB#{goal.story.id} · </Text>}
+            {goal.title}
+            {!!goal.steps && !goal.stale && (
+              <Text style={{ color: c.foregroundMuted }}>
+                {" "}
+                · {goal.steps.done}/{goal.steps.total} steps
+              </Text>
+            )}
+            {!!action && !layout.compact && (
+              <Text style={{ color: attention ? c.statusWarning : c.foregroundMuted, fontWeight: "400" }}> · {action}</Text>
+            )}
+          </Text>
+          <ProgressBar goal={goal} c={c} />
+        </Pressable>
+      </View>
+    );
+  }
+
+  function GoalComposer(props: PluginComposerPillItemProps) {
+    const settings = useSettings(preferences);
+    const kind = useAgent(props.agentId, (agent) => sessionKind(agent, props.host.id, props.workspaceId));
+    if (!kind || settings.status !== "ready" || settings.values.goalMode === "off") return null;
+    return <SessionGoal {...props} story={kind === "story"} minutes={settings.values.stallMinutes} />;
+  }
+
+  function Footer({ host, agentId, theme }: FooterProps) {
+    const settings = useSettings(preferences);
+    const kind = useAgent(agentId, (a) => sessionKind(a, host.id, a.workspaceId));
+    if (!kind || settings.status !== "ready" || settings.values.goalMode === "off") return null;
+    return <SessionResult host={host} agentId={agentId} theme={theme} story={kind === "story"} />;
+  }
+  function SessionResult({ host, agentId, theme, story }: FooterProps & { story: boolean }) {
+    const { goals, result, c4Available } = useSession(host.id, agentId);
+    const goal = forAgent(goals, agentId);
+    if (!goal || !result || (story && !c4Available)) return null;
+    return <Result goal={goal} result={result} c={theme.colors} />;
+  }
+  const remove = client.addComposerPillItem({ id: "paseo-goals", title: "Paseo Goal", Component: GoalComposer });
+  const footer = (client as PluginClientContext & FooterApi).addChatFooterItem?.({ id: "paseo-goal-result", Component: Footer });
+  return () => {
+    footer?.();
+    remove();
+  };
 }

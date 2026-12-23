@@ -34,21 +34,39 @@ export function sessionKind(agent: Session, hostId: string, workspaceId: string)
   return storySession(agent.labels, agent.metadata) ? "story" : null;
 }
 
-export function sessionStatus(goal: GoalSummary) {
+export function sessionStatus(goal: GoalSummary, stalled = false) {
   const status = goalStateLabel(goal);
   const question = goalQuestion(goal);
   const action = goalActionLabel(goal);
   const progress = goalProgress(goal);
   const count = progress ? `${progress.confirmed}/${progress.total}` : "";
   const state = goal.state === "completed" && !goal.stale ? "Unverified" : status;
-  const prefix = question ? "Needs input" : goal.state === "active" && count ? "" : state;
+  const steps = !goal.stale && goal.steps ? `${goal.steps.done}/${goal.steps.total} steps` : "";
+  const blocked = goal.state === "active" && !goal.stale && !!goal.steps?.blocked;
+  const prefix = question
+    ? "Needs input"
+    : blocked
+      ? "Step blocked"
+      : stalled
+        ? "No progress"
+        : goal.state === "active" && count
+          ? ""
+          : state;
   return {
     label: [prefix, count].filter(Boolean).join(" · "),
-    title: [goal.story ? "AB#" + goal.story.id : "Goal", goal.title, status, goalCountLabel(goal), action !== status && action]
+    title: [
+      goal.story ? "AB#" + goal.story.id : "Goal",
+      goal.title,
+      status,
+      steps,
+      goalCountLabel(goal),
+      stalled && "No recent progress",
+      action !== status && action,
+    ]
       .filter(Boolean)
       .join(" · "),
     action: action !== status ? action : "",
-    attention: !!question || goal.stale || ["blocked", "limited", "conflict", "review"].includes(goal.state),
+    attention: stalled || blocked || !!question || goal.stale || ["blocked", "limited", "conflict", "review"].includes(goal.state),
   };
 }
 

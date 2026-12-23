@@ -34,6 +34,13 @@ export function GoalSettings({ values, save }: SettingsProps) {
           onValueChange={(mode) => save({ goalMode: mode })}
         />
         <SettingsSelect
+          label="Warn when progress stops"
+          value={String(values.stallMinutes ?? 30)}
+          options={([0, 15, 30, 60, 120] as const).map((n) => ({ value: String(n), label: n ? n + " minutes" : "Off" }))}
+          hint="Flag active goals with no new step or evidence. The warning never restarts work."
+          onValueChange={(value) => save({ stallMinutes: Number(value) as Preferences["stallMinutes"] })}
+        />
+        <SettingsSelect
           label="Verification for new goals"
           value={values.verification}
           options={[

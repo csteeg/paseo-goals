@@ -169,7 +169,7 @@ export function staleEvidence(g: SavedGoal) {
   recount(g);
 }
 export function sourceChanged(g: SavedGoal, value: StorySource) {
-  if (g.storyRevision !== null && value.revision < g.storyRevision) return;
+  requireGoal(g.storyRevision === null || value.revision >= g.storyRevision);
   if (g.storyRevision === null) g.storyCriteria = value.criteria;
   g.storyRevision = value.revision;
   g.incoming = JSON.stringify(g.storyCriteria) === JSON.stringify(value.criteria) ? null : value.criteria;

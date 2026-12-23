@@ -378,6 +378,23 @@ test("G15: a single damaged record does not hide unrelated healthy goals", async
   assert.equal((await restored.read(f.p, "b")).writable, false);
   assert.equal(restored.planOwner(7, "b", { id: 7, organization: "example-org", project: "Test" }), false);
 });
+test("An older story snapshot cannot authorize confirmation or replace current requirements", async (t) => {
+  const f = await fixture(t);
+  f.agent.labels["c4-target"] = "AB#7";
+  f.facts.source = { revision: 2, criteria: ["Current"] };
+  const goal = await f.apply({ ...start, scope: { ...scope, criteria: [] } });
+  const confirm = { kind: "confirm", criterionId: goal.criteria[0]!.id, note: "Checked" } as const;
+  f.facts.source = { revision: 1, criteria: ["Earlier"] };
+  const stale = await f.apply({ kind: "verify" });
+  assert.equal(stale.stale, true);
+  assert.equal(stale.storyRevision, 2);
+  assert.deepEqual(stale.criteria, goal.criteria);
+  assert.equal((await f.refresh()).stale, true);
+  await assert.rejects(f.apply(confirm));
+  f.facts.source = { revision: 2, criteria: ["Current"] };
+  assert.equal((await f.apply({ kind: "verify" })).stale, false);
+  assert.equal((await f.apply(confirm)).confirmed, 1);
+});
 test("G14: a good Azure read cannot clear uncertainty about native completion", async (t) => {
   const f = await fixture(t);
   f.agent.labels["c4-target"] = "AB#7";

@@ -69,7 +69,7 @@ These are instructions for the current agent. They never generate a user reply, 
 
 A completed goal displays a result card in the goal details. On clients with a chat footer, the card also appears below the conversation while that goal is current. The card distinguishes verified results from completion with verification off. It shows the verification level, criteria, commit when available, and any summary and files the agent reported. Choose a reported file to open it in a native Paseo file tab. The available viewers depend on your client. Paths are checked at report time and again when opened. Only files listed in the original workspace report are eligible. The plugin does not store or serve file contents.
 
-Reopen existing chats after updating the plugin so the agent receives the new tool schema and instructions. The agent can update a personal plan, ask a question or provide a final report with the `step` action of `paseo_goal`. Omit the plan to keep it. For example, an update during a comparison might use this action.
+Reopen existing chats after updating the plugin so the agent receives the new tool schema and instructions. The agent can update a personal plan, ask a question or provide a final report with the `step` action of `paseo_goal`. Omit both `plan` and `updates` to keep the current plan unchanged. For example, an update during a comparison might use this action.
 
 ```json
 {
@@ -88,6 +88,40 @@ Reopen existing chats after updating the plugin so the agent receives the new to
 ```
 
 Use `question: null` for progress updates without a new question. This preserves an existing question. A successful answer through the panel clears it. If the user answered directly in the chat, set `resolved: true` together with `question: null`. Before finishing, include a `report` with a `summary` and an array of up to twelve workspace-relative `files`. Use an empty array for text-only work.
+
+### Reducing chat context
+
+Simple questions unrelated to a goal need no tool call. Use `read` when the current goal is unknown or stale. After a successful change, reuse the returned goal ID and revision. Creation also returns the criterion IDs and their text and source. Subsequent changes return a compact status with any warnings and pending decisions. A full `read` and the board still show the plan and evidence.
+
+For a personal plan, send only changed steps by ID at each milestone. For example, the following action completes the comparison and starts writing.
+
+```json
+{
+  "kind": "step",
+  "step": "Write the recommendation",
+  "question": null,
+  "updates": [
+    { "id": "compare", "status": "done" },
+    { "id": "write", "status": "doing", "progress": 20 }
+  ]
+}
+```
+
+Updates retain step order, titles and estimates. Send a full `plan` instead to add, remove, reorder or rename steps or change estimates. Use `c4_progress` for linked story plans.
+
+Submit evidence for several criteria together using the actual IDs from the goal.
+
+```json
+{
+  "kind": "evidenceBatch",
+  "items": [
+    { "criterionId": "id-1", "note": "The comparison covers both requested options." },
+    { "criterionId": "id-2", "note": "The report cites both primary sources." }
+  ]
+}
+```
+
+A batch saves one revision. An invalid, repeated, already reviewed or CI criterion rejects the whole batch. The single `evidence` action remains available. Neither action confirms evidence.
 
 ## How the board updates
 

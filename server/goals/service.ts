@@ -607,6 +607,11 @@ export class Goals {
         g.choices = [];
         await this.save(g);
         return this.reply(g, mode, current.n, true, agentId);
+      } else if (a.kind === "evidenceBatch") {
+        requireGoal(g.state !== "draft", "Start the goal before reporting evidence.");
+        requireGoal(new Set(a.items.map((item) => item.criterionId)).size === a.items.length, "Report each criterion once.");
+        const at = now();
+        for (const { criterionId, note } of a.items) submitEvidence(g, { kind: "evidence", criterionId, note }, at);
       } else if (a.kind === "confirm" || a.kind === "reject" || a.kind === "evidence") {
         requireGoal(g.state !== "draft" && (a.kind !== "confirm" || oldHead === g.head), "Recheck the current code.");
         submitEvidence(g, a, now());

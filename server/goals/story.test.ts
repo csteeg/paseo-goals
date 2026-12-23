@@ -210,6 +210,10 @@ test("G14: PR evidence checks linked head and checkout, regresses on new code ev
   const g = await f.apply({ ...start, scope: { ...scope, criteria: [], checkPr: true } });
   assert.equal(g.confirmed, 1);
   assert.equal(g.total, 2);
+  await assert.rejects(
+    f.apply({ kind: "evidenceBatch", items: g.criteria.map((c) => ({ criterionId: c.id, note: "Manual claim" })) }),
+    /manually/,
+  );
   await f.apply({ kind: "confirm", criterionId: g.criteria[0]!.id, note: "Lokaal gecontroleerd" });
   f.n.state = "complete";
   assert.equal((await f.refresh()).state, "verified");
@@ -347,6 +351,11 @@ test("G08: actual tool schemas, direct calls, session identity and reopening", a
     }
     const tool = result!.tool;
     assert.doesNotThrow(() => z.toJSONSchema(tool.input));
+    const schema = JSON.stringify(z.toJSONSchema(tool.input, { io: "input", target: "draft-7" }));
+    assert.equal(schema.match(/"objective":/g)?.length, 1);
+    assert.ok(!tool.input.safeParse({ action: { kind: "propose", scope } }).success);
+    assert.ok(!tool.input.safeParse({ action: { kind: "revise", scope } }).success);
+    assert.ok(tool.input.safeParse({ action: { kind: "revise", scope, reason: "New requirement" } }).success);
     assert.ok(!tool.input.safeParse({ action: { kind: "answer", answer: "yes" } }).success);
     assert.ok(tool.input.safeParse({ action: { kind: "step", step: "Choose", question: "Format?", choices: ["PDF", "HTML"] } }).success);
     assert.equal(tool.input.safeParse({ action: start }).success, mode === "smart" || mode === "always");
@@ -553,6 +562,7 @@ test("Only the linked C4 plan contributes execution steps, including after compl
   f.deps.sources!.plan = () => ({ agentId: "other", tickets });
   assert.equal(f.goals.summaries()[0]?.steps, undefined);
   await assert.rejects(f.apply({ kind: "step", step: "Replace", question: null, plan: [{ title: "B", status: "done" }] }));
+  await assert.rejects(f.apply({ kind: "step", step: "Change", question: null, updates: [{ id: "b", status: "done" }] }), /c4_progress/);
   f.deps.sources!.plan = () => ({ agentId: "a", tickets });
   assert.deepEqual(f.goals.summaries()[0]?.steps, { total: 2, done: 1, blocked: 0, partial: 0 });
   assert.equal((await f.refresh()).confirmed, 0);

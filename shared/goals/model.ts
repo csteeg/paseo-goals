@@ -40,12 +40,13 @@ export const planStep = z.object({
 });
 export type PlanStep = z.infer<typeof planStep>;
 const planItem = z.object({
-  id: text(64).optional().describe("Stable step ID. Keep it when reordering or renaming."),
-  estimateMinutes: estimateMinutes.describe("Estimated total effort in minutes, not time left. Keep stable across updates."),
+  id: text(64).optional(),
+  estimateMinutes,
   title: text(160),
   status: z.enum(["todo", "doing", "done", "blocked"]),
-  progress: percent.describe("Measured percent for a running step. Only done closes a step."),
+  progress: percent,
 });
+const planUpdate = planItem.pick({ status: true, progress: true }).extend({ id: text(64) });
 const choices = z.array(text(160)).max(5);
 const deliverables = z.object({ summary: text(600), files: z.array(text(260)).max(12) });
 export const resultCard = z.object({
@@ -142,6 +143,8 @@ export const goalDetail = goalSummary.extend({
   seconds: z.number().nullable(),
 });
 export type GoalDetail = z.infer<typeof goalDetail>;
+const evidenceItem = z.object({ criterionId: text(80), note: text(600) });
+export const evidenceBatch = z.object({ kind: z.literal("evidenceBatch"), items: z.array(evidenceItem.strict()).min(1).max(81) });
 export const goalAction = z.discriminatedUnion("kind", [
   z.object({ kind: z.enum(["create", "propose"]), scope: goalScope, original: text(2000) }),
   z.object({ kind: z.literal("revise"), scope: goalScope, reason: text(300) }),
@@ -149,17 +152,16 @@ export const goalAction = z.discriminatedUnion("kind", [
     kind: z.literal("step"),
     step: text(240),
     question: text(300).nullable(),
-    recommendation: text(160).optional().describe("An exact match for one of the proposed choices."),
-    reversible: z
-      .boolean()
-      .optional()
-      .describe("True only for a safe, reversible local choice within approved scope. Never for permissions or external actions."),
-    resolved: z.boolean().optional().describe("Set with question=null only after the user resolved the open question in chat."),
-    choices: choices.optional().describe("Up to five distinct answers to the question. Omit for free text."),
-    plan: z.array(planItem).max(30).optional().describe("Full current list of execution steps for a personal goal. Omit to keep the plan."),
-    report: deliverables.optional().describe("Outcome and workspace-relative file paths. Use an empty files array for text-only work."),
+    recommendation: text(160).optional(),
+    reversible: z.boolean().optional(),
+    resolved: z.boolean().optional(),
+    choices: choices.optional(),
+    plan: z.array(planItem).max(30).optional(),
+    updates: z.array(planUpdate.strict()).min(1).max(30).optional(),
+    report: deliverables.optional(),
   }),
-  z.object({ kind: z.enum(["confirm", "reject", "evidence"]), criterionId: text(80), note: text(600) }),
+  evidenceItem.extend({ kind: z.enum(["confirm", "reject", "evidence"]) }),
+  evidenceBatch,
   z.object({ kind: z.literal("answer"), answer: text(600) }),
   z.object({ kind: z.literal("mode"), mode: goalMode.nullable() }),
   z.object({

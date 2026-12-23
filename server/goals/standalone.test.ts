@@ -720,11 +720,11 @@ test("questions survive independent milestones and a restart without creating an
   assert.deepEqual(resolved.choices, []);
 });
 
-test("the agent gets current waiting instructions and only a reversible recommendation may be used", async (t) => {
+async function interactiveTool(t: TestContext) {
   const f = await setup(t);
   const engine = registerGoals({ addHook() {}, handle() {} } as unknown as PluginServerContext, f.deps);
   t.after(engine.stop);
-  const { tool } = (await engine.opening(
+  const { tool, prompt } = (await engine.opening(
     {
       agentId: "test",
       purpose: "interactive",
@@ -736,7 +736,7 @@ test("the agent gets current waiting instructions and only a reversible recommen
     true,
   ))!;
   const ctx = { agent: f.agent, paseo: f.host, signal: new AbortController().signal } as unknown as Parameters<typeof tool.execute>[1];
-  let goal: GoalDetail | undefined;
+  let goal: Pick<GoalDetail, "id" | "revision"> | undefined;
   async function send(action: unknown) {
     const reply = await tool.execute(tool.input.parse({ id: goal?.id, revision: goal?.revision ?? 0, action }), ctx);
     assert.ok(!reply.isError, reply.text);
@@ -744,6 +744,132 @@ test("the agent gets current waiting instructions and only a reversible recommen
     goal = parsed.goal;
     return parsed;
   }
+  return { send, engine, f, tool, prompt };
+}
+
+test("compact writes retain the latest revision and a full read restores details", async (t) => {
+  const { send, engine, tool, prompt } = await interactiveTool(t);
+  assert.match(prompt, /Skip paseo_goal for simple questions/);
+  const created = (await send({ ...start, scope: { ...start.scope, criteria: ["Compare both", "Cite sources"] } })).goal;
+  assert.equal(created.scope, undefined);
+  assert.equal(created.criteria.length, 2);
+  const plan = [{ id: "s", title: "Sources", status: "doing", estimateMinutes: 10 }];
+  const step = { kind: "step", step: "Collecting sources", question: null };
+  await send({ ...step, plan });
+  const report = { summary: "Comparison ready", files: [] };
+  const changed = (await send({ ...step, updates: [{ id: "s", status: "done" }], report })).goal;
+  assert.equal(changed.id, created.id);
+  assert.equal(changed.revision, created.revision + 2);
+  const items = created.criteria.map(({ id }: { id: string }) => ({ criterionId: id, note: "Sources checked" }));
+  const batch = { kind: "evidenceBatch", items };
+  for (const action of [
+    { ...batch, items: [] },
+    { ...batch, items: [{ ...items[0], kind: "confirm" }] },
+    { ...step, updates: [] },
+    { ...step, updates: [{ status: "done" }] },
+  ]) {
+    assert.equal(tool.input.safeParse({ action }).success, false);
+  }
+  const saved = (await send(batch)).goal;
+  assert.equal(saved.revision, changed.revision + 1);
+  for (const result of [changed, saved]) {
+    for (const key of ["scope", "criteria", "plan", "step", "report"]) assert.equal(result[key], undefined);
+    assert.equal(result.nativeActive, false);
+    assert.equal(result.state, "active");
+  }
+  const summary = engine.goals.summaries()[0]!;
+  assert.equal(summary.steps?.done, 1);
+  assert.equal(summary.reported, 2);
+  assert.equal(summary.confirmed, 0);
+  const full = (await send({ kind: "read" })).goal;
+  assert.deepEqual(full.scope, { ...start.scope, criteria: ["Compare both", "Cite sources"] });
+  assert.deepEqual(full.plan, [{ ...plan[0], status: "done" }]);
+  assert.deepEqual(full.report, report);
+  assert.equal(full.criteria[1].note, items[1].note);
+  assert.equal(full.criteria[0].status, "reported");
+});
+
+test("evidence batches are atomic, retryable and cannot override a review", async (t) => {
+  const f = await setup(t);
+  const g = await f.apply({ ...start, scope: { ...start.scope, criteria: ["One", "Two"] } });
+  const items = g.criteria.map((c) => ({ criterionId: c.id, note: c.text }));
+  const request = {
+    agentId: "test",
+    id: g.id,
+    revision: g.revision,
+    requestId: "batch",
+    action: { kind: "evidenceBatch" as const, items },
+  };
+  const via = { nonce: f.goals.opened("test", false), mode: "smart" as const };
+  for (const last of [items[0]!, { criterionId: "missing", note: "Missing" }]) {
+    await assert.rejects(f.apply({ kind: "evidenceBatch", items: [items[0]!, last] }));
+  }
+  assert.deepEqual((await f.goals.read(f.host, "test")).goal?.criteria, g.criteria);
+  const accepted = (await f.goals.change(f.host, request, via)).goal!;
+  assert.equal(accepted.revision, g.revision + 1);
+  assert.equal((await f.goals.change(f.host, request, via)).goal?.revision, accepted.revision);
+  const reviewed = (
+    await f.goals.change(f.host, {
+      ...request,
+      requestId: "review",
+      revision: accepted.revision,
+      action: { kind: "confirm", ...items[1]! },
+    })
+  ).goal!;
+  await assert.rejects(
+    f.goals.change(
+      f.host,
+      {
+        ...request,
+        requestId: "override",
+        revision: reviewed.revision,
+        action: { kind: "evidenceBatch", items: [{ ...items[0]!, note: "New" }, items[1]!] },
+      },
+      via,
+    ),
+    /already been reviewed/,
+  );
+  assert.deepEqual((await new Goals(f.deps).read(f.host, "test")).goal?.criteria, reviewed.criteria);
+});
+
+test("step updates preserve order, estimates, history and pending decisions", async (t) => {
+  const f = await setup(t);
+  await f.apply(start);
+  const step = { kind: "step" as const, step: "Checking", question: null };
+  const plan = [
+    { id: "a", title: "A", status: "doing" as const, estimateMinutes: 30, progress: 40 },
+    { id: "b", title: "B", status: "todo" as const, estimateMinutes: 10 },
+  ];
+  const initial = await f.apply({ ...step, plan, question: "Which format?" });
+  const patch = { id: "a", status: "blocked" as const };
+  const action = { ...step, updates: [patch] };
+  await assert.rejects(f.apply({ ...action, plan }), /either/);
+  await assert.rejects(f.apply({ ...step, updates: [patch, patch] }), /only once/);
+  await assert.rejects(f.apply({ ...step, updates: [patch, { ...patch, id: "missing" }] }), /Unknown/);
+  await assert.rejects(f.apply({ ...step, updates: [{ ...patch, progress: 100 }] }), /completed/);
+  f.prefs.decisionMode = "wait";
+  await assert.rejects(f.apply(action), /Wait for/);
+  f.prefs.decisionMode = "independent";
+  const updated = await f.apply(action);
+  assert.equal(updated.revision, initial.revision + 1);
+  assert.deepEqual(updated.plan, [{ ...plan[0], status: "blocked" }, plan[1]]);
+  assert.equal(updated.question, initial.question);
+  assert.equal(updated.timeline.length, initial.timeline.length + 1);
+  assert.deepEqual((await f.apply(action)).timeline, updated.timeline);
+  const done = await f.apply({
+    ...step,
+    updates: [
+      { id: "a", status: "done" },
+      { id: "b", status: "doing", progress: 50 },
+    ],
+  });
+  assert.equal(done.plan[0]?.progress, undefined);
+  assert.equal(done.plan[1]?.progress, 50);
+  assert.equal(done.timeline.length, updated.timeline.length + 2);
+});
+
+test("the agent gets current waiting instructions and only a reversible recommendation may be used", async (t) => {
+  const { f, engine, send } = await interactiveTool(t);
   await send(start);
   const ask = { kind: "step", step: "Choose", question: "Which?", choices: ["A", "B"], recommendation: "B" };
   const first = await send(ask);

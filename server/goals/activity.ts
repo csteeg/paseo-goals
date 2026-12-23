@@ -63,13 +63,26 @@ export function clearQuestion(g: SavedGoal) {
   delete g.reversible;
 }
 
-export async function recordStep(
-  g: SavedGoal,
-  action: Extract<GoalAction, { kind: "step" }>,
-  cwd: string,
-  mode: DecisionMode = "independent",
-) {
-  const { step, question, choices = [], plan, report } = action;
+type StepAction = Extract<GoalAction, { kind: "step" }>;
+function updatePlan(plan: PlanStep[], updates: NonNullable<StepAction["updates"]>) {
+  const changes = new Map(updates.map((item) => [item.id, item]));
+  requireGoal(changes.size === updates.length, "Update each step only once.");
+  const next = plan.map((item) => {
+    const update = item.id && changes.get(item.id);
+    if (!update) return item;
+    changes.delete(update.id);
+    const changed = { ...item, status: update.status };
+    if (update.progress != null) changed.progress = update.progress;
+    else if (update.status === "done" || update.status === "todo" || item.status === "done" || item.status === "todo")
+      delete changed.progress;
+    return changed;
+  });
+  requireGoal(!changes.size, "Unknown step ID. Read the current plan.");
+  return next;
+}
+
+export async function recordStep(g: SavedGoal, action: StepAction, cwd: string, mode: DecisionMode = "independent") {
+  const { step, question, choices = [], plan, updates, report } = action;
   requireGoal((question || !choices.length) && new Set(choices).size === choices.length, "Add distinct choices to an open question.");
   const newQuestion = question !== g.question;
   // A progress update is not an answer. Preserve a decision until an explicit resolution.
@@ -84,16 +97,18 @@ export async function recordStep(
   requireGoal(!action.resolved || (!question && !!g.question), "Resolve only an existing question.");
   requireGoal(!action.recommendation || choices.includes(action.recommendation), "Recommend one of the proposed choices.");
   requireGoal(!action.reversible || !!action.recommendation, "A reversible choice needs a recommendation.");
-  requireGoal(!(g.question && !action.resolved && mode === "wait" && (plan || report)), "Wait for the user's answer.");
-  if (plan) {
-    const ids = plan.flatMap((item) => (item.id ? [item.id] : []));
-    requireGoal(new Set(ids).size === ids.length, "Use a different ID for each step.");
+  requireGoal(!(g.question && !action.resolved && mode === "wait" && (plan || updates || report)), "Wait for the user's answer.");
+  if (plan || updates) {
     requireGoal(!g.story && g.target == null, "Update the story plan using c4_progress.");
+    requireGoal(!(plan && updates), "Send either a full plan or step updates.");
+    const next = plan ?? updatePlan(g.plan, updates!);
+    const ids = next.flatMap((item) => (item.id ? [item.id] : []));
+    requireGoal(new Set(ids).size === ids.length, "Use a different ID for each step.");
     requireGoal(
-      plan.every((item) => item.progress == null || item.status === "done" || item.progress < 100),
+      next.every((item) => item.progress == null || item.status === "done" || item.progress < 100),
       "Mark completed steps as done.",
     );
-    recordPlan(g, plan, new Date().toISOString());
+    recordPlan(g, next, new Date().toISOString());
   }
   if (report) {
     const files = await Promise.all(report.files.map((file) => deliveredFile(cwd, file)));

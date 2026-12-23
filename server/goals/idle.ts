@@ -2,7 +2,7 @@ import type { Host } from "./ports.ts";
 
 // A completed turn can precede the idle snapshot. Listen only for this queued start.
 // The service still checks the session, queue and provider again immediately before sending.
-export function waitForIdle(p: Host, id: string, signal: AbortSignal, timeout = 8000) {
+export function waitForIdle(p: Host, id: string, signal: AbortSignal, timeout = 60_000) {
   const ref = p.agents.ref(id);
   return new Promise<boolean>((resolve) => {
     let settled = false;

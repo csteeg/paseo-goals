@@ -115,7 +115,7 @@ export function canRevise(goal: GoalSummary) {
   return goal.state === "active" || goal.state === "draft" || goal.state === "review";
 }
 
-export function goalControls(goal: GoalSummary, writable: boolean, nativeAvailable: boolean) {
+export function goalControls(goal: GoalSummary, writable: boolean, nativeAvailable: boolean, canQueue = false) {
   const final = terminal(goal);
   const clearNative = final && !released(goal);
   const mutable = writable && !final && goal.state !== "pending" && goal.state !== "conflict";
@@ -126,7 +126,8 @@ export function goalControls(goal: GoalSummary, writable: boolean, nativeAvailab
   const stop = writable && !final && (canControl || conflict || pending || draft);
   return {
     mutable,
-    start: canControl && (nativeAvailable || !["codex", "claude"].includes(goal.provider)) && draft && !goal.stale && goal.total > 0,
+    start:
+      canControl && (canQueue || nativeAvailable || !["codex", "claude"].includes(goal.provider)) && draft && !goal.stale && goal.total > 0,
     pause: canControl && goal.state === "active",
     resume:
       canControl &&

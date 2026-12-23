@@ -1,3 +1,4 @@
+import { setTimeout as wait } from "node:timers/promises";
 import { decision } from "../../shared/goals/activity.ts";
 import { waitForIdle } from "./idle.ts";
 import { isDeepStrictEqual } from "node:util";
@@ -145,7 +146,17 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
   }
   server.handle(goalFile, ({ agentId, id, name }, { paseo }) => rpc(() => goals.file(paseo, agentId, id, name)));
   server.handle(goalRead, ({ agentId, id }, { paseo }) => rpc(() => goals.read(paseo, agentId, id)));
-  server.handle(goalChange, (input, { paseo }) => rpc(() => goals.change(paseo, input)));
+  server.handle(goalChange, (input, { paseo }) =>
+    rpc(async () => {
+      const reply = await goals.change(paseo, input);
+      // A panel request can arrive when there will be no turn-end hook.
+      if (reply.goal?.nativeStart === "queued" && ["create", "start", "resume"].includes(input.action.kind)) {
+        const start = goals.queuedStart(input.agentId);
+        if (start) schedule(paseo, input.agentId, true, start);
+      }
+      return reply;
+    }),
+  );
   // The sidebar, board and composers subscribe independently. Build one snapshot per update.
   async function snapshot() {
     const settings = await deps.settings();
@@ -229,9 +240,14 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
       return;
     }
     const passive = request.reason === "import" || request.tools.some((t) => goalToolNames.has(t.name));
+    cancel(request.agentId);
     const nonce = goals.opened(request.agentId, passive, settings);
     const mode = goals.mode(request.agentId, settings);
     if (mode === "off" || mode === "monitor") return;
+    if (host && request.reason === "resume" && request.purpose === "interactive" && (mode === "smart" || mode === "always")) {
+      const start = await goals.recoverUnsent(request, target, nonce, mode).catch(() => undefined);
+      if (start && !closed && goals.queuedStart(request.agentId) === start) schedule(host, request.agentId, true, start);
+    }
     return {
       tool: tool(goals, request.agentId, mode, nonce, deps.settings, target !== null),
       prompt: openingPrompt(mode),
@@ -239,6 +255,10 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
   }
   function ended(p: Paseo, id: string, success: boolean) {
     goals.endSuggestion(id);
+    if (!success) goals.interrupt(id);
+    schedule(p, id, success);
+  }
+  function schedule(p: Paseo, id: string, success: boolean, expected?: string) {
     cancel(id);
     if (closed) return;
     // Do not await ref.send from a blocking turn hook. Wait for the daemon to publish its idle state.
@@ -252,15 +272,21 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
           await goals.init();
           if (closed || signal.aborted || !goals.hasAgent(id)) return;
           const start = goals.queuedStart(id);
-          if (start && success) {
-            const idle = await waitForIdle(p, id, signal);
-            if (signal.aborted || goals.queuedStart(id) !== start) return;
-            if (!idle) return goals.failStart(id, start);
-          }
-          try {
+          if (expected && start !== expected) return;
+          if (!start || !success) {
             await goals.afterTurn(p, id, success);
+            return;
+          }
+          // No general polling. Back off only while this exact start is known to be unsent.
+          try {
+            for (const delay of [0, 600, 2000, 5000]) {
+              if (delay) await wait(delay, undefined, { signal, ref: false });
+              if (signal.aborted || goals.queuedStart(id) !== start) return;
+              if (!(await waitForIdle(p, id, signal))) break;
+              if ((await goals.afterTurn(p, id, true, { generation: start, signal })) !== "retry") break;
+            }
           } finally {
-            if (start && !signal.aborted && goals.queuedStart(id) === start) await goals.failStart(id, start);
+            if (!signal.aborted && goals.queuedStart(id) === start) await goals.failStart(id, start);
           }
         })
         .catch(() => {})

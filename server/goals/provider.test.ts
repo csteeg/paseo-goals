@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
-import { changeNative, readNative, type NativeCommand } from "./provider.ts";
+import { changeNative, NativeNotReady, readNative, type NativeCommand } from "./provider.ts";
 import { transcriptGoal } from "./provider-state.ts";
 
 const thread = "01941d27-f9df-755c-a24e-9efdc2a32068";
@@ -131,13 +131,13 @@ test("re-check identity, command, queue, permissions and ownership before dispat
   await assert.rejects(start("X"));
   host.supported = true;
   host.held = true;
-  await assert.rejects(start("X"));
+  await assert.rejects(start("X"), NativeNotReady);
   host.held = false;
   host.agent.pendingPermissions = ["p1"];
   await assert.rejects(start("X"));
   host.agent.pendingPermissions = [];
   host.agent.status = "running";
-  await assert.rejects(start("X"));
+  await assert.rejects(start("X"), NativeNotReady);
   host.agent.status = "idle";
   host.agent.background = true;
   await assert.rejects(start("X"));

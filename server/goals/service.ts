@@ -7,7 +7,7 @@ import { goalDetail, sameStory, type StoryKey, type GoalMode } from "../../share
 import type { goalChange, GoalResponse } from "../../shared/rpc/goals.ts";
 import { goalCheckout } from "../system.ts";
 import { agentAllowed, effectiveMode, eligible, sensitive, targetOf } from "./policy.ts";
-import { bounded, changeNative, readNative, type NativeSnapshot } from "./provider.ts";
+import { bounded, changeNative, NativeNotReady, readNative, type NativeSnapshot } from "./provider.ts";
 import { inspect, ready, validate } from "./verifier.ts";
 import { fingerprint } from "./state.ts";
 import { suggestionPrompt } from "./instructions.ts";
@@ -52,6 +52,8 @@ export function reason(error: unknown) {
     : "Paseo Goals could not process this goal safely. Check the session and local storage.";
 }
 const nativeProvider = (n: NativeSnapshot) => n.provider === "codex" || n.provider === "claude";
+const canWaitForNative = (n: NativeSnapshot) =>
+  nativeProvider(n) && !!n.threadId && n.retryable !== false && n.state === "unknown" && !n.id && !n.objective;
 const enabled = (mode: GoalMode) => mode !== "off" && mode !== "monitor";
 export class Goals {
   private readonly deps: GoalDeps;
@@ -172,6 +174,63 @@ export class Goals {
       return summary;
     });
   }
+  // Older versions recorded a refused first create as a draft. Only these pre-send
+  // failures are recoverable. An interrupted or unacknowledged command is never replayed.
+  async recoverUnsent(
+    session: { agentId: string; provider: string; workspaceId: string | null },
+    target: number | null,
+    nonce: string,
+    mode: "smart" | "always",
+  ) {
+    const { agentId } = session;
+    return this.repo.run(agentId, async () => {
+      const saved = this.find(agentId);
+      if (
+        !saved ||
+        this.repo.incomplete ||
+        saved.state !== "draft" ||
+        saved.nativeStart !== "failed" ||
+        saved.pending ||
+        saved.dispatched ||
+        saved.native ||
+        saved.nativeId ||
+        saved.nativeText ||
+        !saved.thread ||
+        saved.provider !== session.provider ||
+        saved.workspaceId !== session.workspaceId ||
+        saved.target !== target ||
+        !["claude", "codex"].includes(saved.provider) ||
+        saved.history.length ||
+        saved.requests.length !== 1 ||
+        saved.stale ||
+        saved.sourceStale ||
+        saved.incoming ||
+        saved.pendingScope ||
+        !saved.total ||
+        saved.question ||
+        (saved.story && !same(saved.story, this.deps.sources?.resolve(target)))
+      )
+        return;
+      const age = Date.now() - Date.parse(saved.createdAt);
+      if (
+        !(age >= 0 && age < 24 * 60 * 60 * 1000) ||
+        ![
+          "Native goal not started. The provider status could not be verified. Refresh the proposal before starting it.",
+          "Draft saved. No /goal command was sent because the native status could not be verified.",
+          "Draft saved. No /goal command was sent. The native status or the requirements could not be verified.",
+        ].includes(saved.message) ||
+        !(await this.check(agentId, mode, nonce))
+      )
+        return;
+      const g = structuredClone(saved);
+      g.native = true;
+      queue(g, { kind: "create", objective: nativeObjective(g) });
+      await this.save(g);
+      if (!(await this.check(agentId, mode, nonce))) return;
+      this.pendingGeneration.set(agentId, g.generation);
+      return g.generation;
+    });
+  }
   queuedStart(agentId: string) {
     const g = this.find(agentId);
     return g?.state === "pending" && g.pending?.kind === "create" && !g.dispatched && this.pendingGeneration.get(agentId) === g.generation
@@ -190,7 +249,7 @@ export class Goals {
         g.stale = g.sourceStale;
         g.nativeStart = "failed";
       }
-      g.message = "Native goal not sent. Could not confirm that the original session was idle. Refresh and retry when ready.";
+      g.message = "Automatic checks ended. Paseo could not confirm a free native session. No command was sent.";
       await this.save(g);
     });
   }
@@ -338,6 +397,7 @@ export class Goals {
       message,
       writable: write && enabled(mode) && (!!g || !this.repo.incomplete),
       nativeRequired: nativeProvider(n),
+      nativeCanQueue: canWaitForNative(n),
       nativeAvailable:
         nativeProvider(n) &&
         !!n.threadId &&
@@ -568,15 +628,13 @@ export class Goals {
           "Review the requirements and add at least one criterion first.",
         );
         requireGoal(!n.id && !n.objective);
-        // A busy provider may still be writing its state. Reserve one idle check.
-        // Dispatch still requires a positively empty, matching native session.
-        const checkOnIdle = via && a.kind === "create" && nativeProvider(n) && n.busy && n.state === "unknown" && !!n.threadId;
-        if (canNative || checkOnIdle) {
+        // A start request can wait for a positive empty snapshot. A proposal never enters this queue.
+        if (canNative || canWaitForNative(n)) {
           g.native = true;
           queue(g, { kind: "create", objective: nativeObjective(g) });
         } else if (nativeProvider(n)) {
           g.nativeStart = "failed";
-          g.message = "Draft saved. No /goal command was sent because the native status could not be verified.";
+          g.message = "Native controls are unavailable for this session. No command was sent.";
         } else {
           g.state = "active";
           g.message = "Tracking only. Native controls are unavailable.";
@@ -742,7 +800,7 @@ export class Goals {
       await this.save(g);
       if (g.pending && !g.dispatched && a.kind !== "verify" && a.kind !== "step") {
         this.pendingGeneration.set(agentId, g.generation);
-        if (!n.busy && !via) await this.dispatch(p, g, n, mode);
+        if (!n.busy && !via && !(g.pending.kind === "create" && canWaitForNative(n))) await this.dispatch(p, g, n, mode);
       }
       if (via) await this.authorizeTool(p, agentId, via, g);
       if (!via && (a.kind === "finish" || a.kind === "verify")) await this.schedule(p, g, cwd, n, mode, true);
@@ -929,7 +987,7 @@ export class Goals {
       g.native = false;
       g.nativeStart = "failed";
       g.stale = g.sourceStale;
-      g.message = "Draft saved. No /goal command was sent. The native status or the requirements could not be verified.";
+      g.message = "Draft saved. Check the requirements and native session before starting. No command was sent.";
       await this.save(g);
       return;
     }
@@ -939,6 +997,7 @@ export class Goals {
       await this.save(g);
       return;
     }
+    const queuedMessage = g.message;
     g.dispatched = true;
     if (cmd.kind === "create") g.message = "Waiting for the provider to confirm the native goal. Do not send /goal again.";
     const canWrite = async () => {
@@ -963,7 +1022,13 @@ export class Goals {
     try {
       const next = await (this.deps.change ?? changeNative)(p, g.agentId, n, cmd, canWrite);
       observe(g, next);
-    } catch {
+    } catch (error) {
+      if (error instanceof NativeNotReady && cmd.kind === "create" && this.pendingGeneration.get(g.agentId) === g.generation) {
+        g.dispatched = false;
+        g.message = queuedMessage;
+        await this.save(g);
+        return;
+      }
       g.pending = null;
       g.dispatched = false;
       g.state = g.prior;
@@ -1038,9 +1103,14 @@ export class Goals {
         .catch(() => {});
     }
   }
-  async afterTurn(p: Paseo, agentId: string, success: boolean) {
+  interrupt(agentId: string) {
+    this.pendingGeneration.delete(agentId);
+  }
+  async afterTurn(p: Paseo, agentId: string, success: boolean, attempt?: { generation: string; signal: AbortSignal }) {
     if (this.stopped) return;
-    await this.repo.run(agentId, async () => {
+    return this.repo.run(agentId, async () => {
+      const current = () => !attempt || (!attempt.signal.aborted && this.queuedStart(agentId) === attempt.generation);
+      if (!current()) return;
       const saved = this.find(agentId);
       if (!saved || saved.state === "stopped") return;
       const settings = await this.deps.settings();
@@ -1048,8 +1118,10 @@ export class Goals {
       if (!(await this.check(agentId, mode))) return;
       const g = structuredClone(saved);
       const { n, cwd, target } = await this.context(p, agentId);
-      if (!matchesBinding(g, n)) return;
+      if (!current() || !matchesBinding(g, n)) return;
+      if (success && this.queuedStart(agentId) && (n.busy || canWaitForNative(n))) return "retry" as const;
       await this.refresh(g, cwd, target, !!g.pending || n.state === "complete");
+      if (!current()) return;
       if (g.pending && !g.dispatched && (!success || this.pendingGeneration.get(agentId) !== g.generation)) {
         this.pendingGeneration.delete(agentId);
         if (g.pending.kind === "revise") conflict(g, "The revision was interrupted. Check the native goal.");
@@ -1062,6 +1134,7 @@ export class Goals {
         g.message = "No command was sent after the interruption. Check the goal.";
       } else if (g.pending && !g.dispatched && !n.busy) {
         await this.dispatch(p, g, n, mode);
+        if (this.queuedStart(agentId)) return "retry" as const;
         return;
       } else observe(g, n);
       if (!same(g, saved)) await this.save(g);

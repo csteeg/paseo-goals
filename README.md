@@ -33,10 +33,11 @@ Choose **Change** under the current mode to compare all modes. **Host default** 
 
 A board entry records a request. In a Codex or Claude Code chat, check its status before assuming the provider has started work.
 
-- **Native start queued** means the agent must finish the current turn. Paseo Goals waits briefly for the session to become idle. If an agent asked to create a goal while the provider status was unreadable, it checks once when idle and only sends the command after confirming the same session has no other goal.
+- **Native start queued** means Paseo will automatically check this chat when idle. After a successful turn it listens for idle for up to one minute. If the provider is still updating or the queue is busy, it checks again after 0.6, 2 and 5 seconds. Only the original session with no other native goal can receive the command. No extra AI turn or background polling is needed for these checks.
 - **Awaiting provider** means a start is being attempted. **Start unconfirmed** means delivery is uncertain. Open the original chat and use **Refresh** in the goal details. Do not send a second `/goal`.
 - **Native active** means the provider recorded the expected goal for this session.
-- **Not started** means the plugin did not send the command. Open the goal ring and use **Check native status** when idle. **Retry native start** appears when the provider confirms that the session is free. The status check alone never starts a saved draft.
+- **Not started** means no command was sent. After automatic checks run out, the draft stays available. **Start when idle** asks Paseo to check and start in one step. If the provider already confirms a free session, use **Retry native start**.
+- When you resume a chat in Smart or Always, Paseo can recover an unchanged first start request saved by older versions within the past 24 hours if the plugin explicitly recorded a pre-send status failure. This happens once. Saving a proposal, asking for an AI draft or opening the board never requests a start.
 - **Tracking only** means the plugin tracks criteria locally. This includes earlier local records. The plugin never upgrades them to native execution on its own.
 
 ## Progress in chat

@@ -15,8 +15,12 @@ export type NativeSnapshot = {
   objective: string | null;
   seconds: number | null;
   reason?: string;
+  retryable?: boolean;
 };
 export type NativeCommand = { kind: "create" | "revise"; objective: string } | { kind: "pause" | "resume" | "clear" };
+
+// Only for transient failures before ref.send. Delivery errors always return an unknown snapshot.
+export class NativeNotReady extends Error {}
 
 const absent = { id: null, objective: null, seconds: null };
 const unavailable = "Could not reliably read the native goal.";
@@ -76,7 +80,7 @@ export async function readNative(paseo: Host, agentId: string): Promise<NativeSn
       (runtime && runtime.provider !== agent.provider) ||
       (runtime?.sessionId && saved?.sessionId && runtime.sessionId !== saved.sessionId)
     )
-      return unknown(snapshot, changed);
+      return { ...unknown(snapshot, changed), retryable: false };
     const { config } = await bounded(paseo.config.get());
     const environment = config.providers[agent.provider]?.env;
     const env = { ...process.env };
@@ -85,13 +89,13 @@ export async function readNative(paseo: Host, agentId: string): Promise<NativeSn
     }
     const observed =
       agent.provider === "codex" ? await codexState(snapshot.threadId, env) : await claudeState(snapshot.threadId, agent.cwd, env);
-    if (observed && sensitive(observed.objective)) return unknown(snapshot, unavailable);
+    if (observed && sensitive(observed.objective)) return { ...unknown(snapshot, unavailable), retryable: false };
     if (observed) return { ...snapshot, ...observed };
     return { ...snapshot, state: "none" };
   } catch (error) {
     if (error instanceof TranscriptLimit)
       return unknown(
-        snapshot,
+        { ...snapshot, retryable: false },
         "Claude’s session history exceeds the safe read limit. Check the original Claude session for an existing goal.",
       );
     if (error instanceof TranscriptChanging)
@@ -170,10 +174,19 @@ export async function changeNative(
     const queue = await bounded(ref.queue.list({ timeout: 3000 }));
     queued = queue.held || queue.items.length > 0;
   } catch {
-    throw new Error(unavailable);
+    throw new NativeNotReady(unavailable);
   }
   if (!advertised) throw new Error("The provider does not advertise a usable /goal command.");
   const current = await readNative(paseo, agentId);
+  if (
+    command.kind === "create" &&
+    sameSession(expected, current) &&
+    current.retryable !== false &&
+    current.state === "unknown" &&
+    !current.id &&
+    !current.objective
+  )
+    throw new NativeNotReady(unavailable);
   if (
     !sameSession(expected, current) ||
     current.id !== expected.id ||
@@ -181,7 +194,7 @@ export async function changeNative(
     current.state !== expected.state
   )
     throw new Error(changed);
-  if (queued || current.busy) throw new Error("The agent or queue is busy. Wait until the agent is idle.");
+  if (queued || current.busy) throw new NativeNotReady("The agent or queue is busy. Wait until the agent is idle.");
   if (!(await canWrite())) throw new Error(changed);
   try {
     await bounded(ref.send("/goal " + arg, { activeTurnBehavior: "steer" }));

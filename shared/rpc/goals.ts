@@ -10,6 +10,7 @@ export const goalResponse = z.object({
   message: z.string(),
   writable: z.boolean(),
   nativeAvailable: z.boolean(),
+  nativeCanQueue: z.boolean().optional(),
   nativeRequired: z.boolean().optional(),
   linked: z.boolean().optional(),
 });

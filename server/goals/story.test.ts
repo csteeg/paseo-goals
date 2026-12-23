@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { AgentToolContext } from "@getpaseo/plugin/server";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -13,7 +13,7 @@ import type { Host as Paseo } from "./ports.ts";
 import type { GoalAction, GoalDetail, GoalScope } from "../../shared/goals/model.ts";
 
 import { Goals, type GoalDeps } from "./service.ts";
-import type { NativeCommand, NativeSnapshot } from "./provider.ts";
+import { NativeNotReady, type NativeCommand, type NativeSnapshot } from "./provider.ts";
 
 import { eligible, agentAllowed, targetOf } from "./policy.ts";
 import { registerGoals } from "./integration.ts";
@@ -653,8 +653,11 @@ test("Claude starts once on a late idle event and never reports a queued goal as
   assert.ok(notify);
   assert.equal(f.sent.length, 0);
   f.n.busy = false;
+  let checks = 0;
+  f.deps.read = async () => (++checks === 1 ? { ...f.n, state: "unknown" } : { ...f.n });
   notify({ kind: "upsert", agent: snapshot() });
   await active;
+  assert.equal(checks, 2);
   assert.equal(notify, undefined);
   assert.equal(f.sent.length, 1);
   const read = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
@@ -666,21 +669,19 @@ test("Claude starts once on a late idle event and never reports a queued goal as
   assert.equal(engine.goals.summaries()[0]?.nativeStart, undefined);
 });
 
-test("An unreadable native state leaves a proposal for a deliberate retry, never a tracking-only start", async (t) => {
+test("An explicit start waits through unreadable status, even if the agent already looks idle", async (t) => {
   for (const provider of ["claude", "codex"]) {
     const f = await fixture(t, provider);
     f.n.state = "unknown";
     const g = await f.apply(start);
-    assert.equal(g.state, "draft");
+    assert.equal(g.state, "pending");
     assert.equal(g.native, false);
-    assert.equal(g.nativeStart, "failed");
+    assert.equal(g.nativeStart, "queued");
+    assert.equal(await f.goals.afterTurn(f.p, "a", true), "retry");
+    assert.equal(f.sent.length, 0);
     f.n.state = "none";
     await f.goals.afterTurn(f.p, "a", true);
-    assert.equal(f.sent.length, 0);
-    const retried = await f.apply({ kind: "start" });
-    assert.equal(retried.state, "active");
-    assert.equal(retried.native, true);
-    assert.equal(retried.nativeStart, undefined);
+    assert.equal((await f.refresh()).native, true);
     assert.equal(f.sent.length, 1);
   }
 });
@@ -792,13 +793,13 @@ test("A busy native start waits for one confirmed empty session and never duplic
     const result = await f.refresh();
     assert.equal(f.sent.length, outcome === "none" ? 1 : 0);
     if (outcome === "unknown") {
-      assert.equal(result.nativeStart, "failed");
+      assert.equal(result.nativeStart, "queued");
       assert.equal(result.stale, false);
-      assert.equal(result.state, "draft");
+      assert.equal(result.state, "pending");
       f.n.state = "none";
       await f.goals.afterTurn(f.p, "a", true);
-      assert.equal(f.sent.length, 0);
-      assert.equal((await f.apply({ kind: "start" })).native, true);
+      assert.equal(f.sent.length, 1);
+      assert.equal((await f.refresh()).native, true);
     } else if (outcome === "none") {
       assert.equal(result.state, "active");
       await f.goals.afterTurn(f.p, "a", true);
@@ -825,12 +826,151 @@ test("The chat names only native draft actions that the panel can display", asyn
   const tool = opening!.tool;
   const ctx = { agent: { ...f.agent, id: "a" }, paseo: f.p, signal: new AbortController().signal } as unknown as AgentToolContext;
   f.n.state = "unknown";
-  const draft = await tool.execute(tool.input.parse({ action: start }), ctx);
-  assert.match(JSON.parse(draft.text!).instructions, /Check native status/);
+  const draft = await tool.execute(tool.input.parse({ action: { ...start, kind: "propose" } }), ctx);
+  assert.match(JSON.parse(draft.text!).instructions, /Start when idle/);
+  await engine.goals.afterTurn(f.p, "a", true);
   assert.equal(JSON.parse(draft.text!).goal.state, "draft");
   f.n.state = "none";
   const next = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
-  assert.match(JSON.parse(next.text!).instructions, /Retry native start/);
+  assert.match(JSON.parse(next.text!).instructions, /Start proposed goal/);
   assert.doesNotMatch(JSON.parse(next.text!).instructions, /Check native status/);
+  assert.equal(f.sent.length, 0);
+});
+
+async function idleFixture(t: TestContext, provider = "claude") {
+  const f = await fixture(t, provider);
+  const request = { ...f.agent, agentId: "a", reason: "resume", purpose: "interactive", tools: [] } as unknown as PluginSessionOpenRequest;
+  const snapshot = { ...f.agent, id: "a", status: "idle" };
+  Object.assign(f.p.agents, { ref: () => ({ refresh: async () => ({ agent: snapshot }), subscribe: () => () => {} }) });
+  const handlers = new Map();
+  const engine = registerGoals(
+    {
+      addHook() {},
+      handle(def: { name: string }, handler: unknown) {
+        handlers.set(def.name, handler);
+      },
+    } as unknown as PluginServerContext,
+    f.deps,
+  );
+  engine.useHost(f.p);
+  t.after(engine.stop);
+  const active = () =>
+    new Promise<void>((resolve, reject) => {
+      const deadline = setTimeout(() => reject(new Error("Native start timed out")), 4000);
+      const off = engine.goals.listen(() => {
+        if (engine.goals.summaries()[0]?.state === "active") {
+          clearTimeout(deadline);
+          off();
+          resolve();
+        }
+      });
+    });
+  return { ...f, engine, request, active, change: handlers.get("goals.change") };
+}
+
+test("An idle panel start checks automatically without a turn hook, including a busy preflight", async (t) => {
+  const f = await idleFixture(t, "codex");
+  const send = f.deps.change!;
+  let checks = 0;
+  f.deps.change = async (...args) => {
+    if (++checks === 1) throw new NativeNotReady();
+    return send(...args);
+  };
+  f.n.state = "unknown";
+  const proposal = await f.change({ agentId: "a", requestId: "draft", revision: 0, action: { ...start, kind: "propose" } }, { paseo: f.p });
+  assert.equal(proposal.nativeCanQueue, true);
+  assert.equal(f.engine.goals.queuedStart("a"), undefined);
+  const waiting = f.active();
+  const queued = await f.change(
+    { agentId: "a", requestId: "start", id: proposal.goal.id, revision: proposal.goal.revision, action: { kind: "start" } },
+    { paseo: f.p },
+  );
+  assert.equal(queued.goal.nativeStart, "queued");
+  f.n.state = "none";
+  await waiting;
+  assert.equal(checks, 2);
+  assert.equal(f.sent.length, 1);
+});
+
+test("An interactive resume recovers only recent, unchanged first starts refused before dispatch", async (t) => {
+  for (const reason of ["old", "interrupted", "edited", "other thread", "recover"]) {
+    const f = await idleFixture(t);
+    const draft = await f.apply({ ...start, kind: "propose" });
+    const path = join(f.deps.folder, "goals-v1", draft.id + ".json");
+    const saved = JSON.parse(await readFile(path, "utf8"));
+    saved.nativeStart = "failed";
+    saved.message =
+      reason === "interrupted"
+        ? "Command interrupted. Check the goal before restarting."
+        : "Native goal not started. The provider status could not be verified. Refresh the proposal before starting it.";
+    if (reason === "old") saved.createdAt = new Date(Date.now() - 25 * 3600000).toISOString();
+    if (reason === "edited") saved.requests.push("edit");
+    if (reason === "other thread") f.n.threadId = "changed";
+    await writeFile(path, JSON.stringify(saved));
+    await f.engine.goals.init();
+    assert.equal(f.engine.goals.queuedStart("a"), undefined);
+    await f.engine.opening(f.request, true);
+    if (reason === "recover") {
+      assert.ok(f.engine.goals.queuedStart("a"));
+      await f.active();
+      assert.equal(f.sent.length, 1);
+      await f.engine.opening(f.request, true);
+      assert.equal(f.engine.goals.queuedStart("a"), undefined);
+    } else {
+      if (reason === "other thread") await f.engine.goals.afterTurn(f.p, "a", true);
+      else assert.equal(f.engine.goals.queuedStart("a"), undefined);
+      assert.equal(f.sent.length, 0);
+      f.engine.stop();
+    }
+  }
+});
+
+test("A cancelled turn cannot be revived by a faster subsequent success or an old retry", async (t) => {
+  const f = await idleFixture(t);
+  f.n.state = "unknown";
+  await f.engine.goals.change(f.p, { agentId: "a", requestId: "start", revision: 0, action: start });
+  const generation = f.engine.goals.queuedStart("a")!;
+  assert.ok(generation);
+  f.engine.ended(f.p, "a", false);
+  f.engine.ended(f.p, "a", true);
+  f.n.state = "none";
+  await f.engine.goals.afterTurn(f.p, "a", true);
+  const draft = (await f.engine.goals.read(f.p, "a")).goal!;
+  assert.equal(draft.state, "draft");
+  f.n.state = "unknown";
+  await f.engine.goals.change(f.p, {
+    agentId: "a",
+    id: draft.id,
+    revision: draft.revision,
+    requestId: "second",
+    action: { kind: "start" },
+  });
+  assert.notEqual(f.engine.goals.queuedStart("a"), generation);
+  f.n.state = "none";
+  await f.engine.goals.afterTurn(f.p, "a", true, { generation, signal: new AbortController().signal });
+  assert.equal(f.sent.length, 0);
+});
+
+test("Persistent unavailability exhausts four idle checks, then keeps the draft without polling or replay", async (t) => {
+  const f = await idleFixture(t);
+  f.n.state = "unknown";
+  const first = await f.change({ agentId: "a", revision: 0, requestId: "start", action: start }, { paseo: f.p });
+  assert.equal(first.goal.nativeStart, "queued");
+  const read = t.mock.fn(f.deps.read!);
+  f.deps.read = read;
+  await new Promise<void>((resolve, reject) => {
+    const deadline = setTimeout(() => reject(new Error("Start did not expire")), 14000);
+    const off = f.engine.goals.listen(() => {
+      if (f.engine.goals.summaries()[0]?.nativeStart === "failed") {
+        clearTimeout(deadline);
+        off();
+        resolve();
+      }
+    });
+  });
+  assert.equal(read.mock.callCount(), 4);
+  f.n.state = "none";
+  await f.engine.goals.afterTurn(f.p, "a", true);
+  assert.equal(f.engine.goals.queuedStart("a"), undefined);
   assert.equal(f.sent.length, 0);
 });

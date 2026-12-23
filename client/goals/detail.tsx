@@ -182,7 +182,7 @@ function RecordView({
   const heading = { fontWeight: "600", fontSize: 14, color: c.foreground } as const;
   const muted = { color: c.foregroundMuted, fontSize: 12 };
   const final = terminal(goal);
-  const actions = goalControls(goal, data.writable, data.nativeAvailable);
+  const actions = goalControls(goal, data.writable, data.nativeAvailable, data.nativeCanQueue);
   const writable = actions.mutable;
   const canEdit = writable && !goal.pendingScope && !goal.incoming && goal.state !== "limited";
   const result = completion(goal);
@@ -221,18 +221,24 @@ function RecordView({
               ? "Choose Revise to add a testable criterion."
               : !data.writable
                 ? "Switch to an active mode to edit this goal."
-                : statusCheck
-                  ? "Check native status once the chat is idle."
-                  : actions.start
-                    ? "Review the goal before starting."
-                    : ""}
+                : data.nativeCanQueue && actions.start
+                  ? "Paseo can check automatically and start when this chat is free."
+                  : statusCheck
+                    ? "Check the original session before starting."
+                    : actions.start
+                      ? "Review the goal before starting."
+                      : ""}
           </Text>
           {!!data.message && <Text style={muted}>{data.message}</Text>}
           {!!goal.message && !goal.nativeStart && goal.message !== data.message && <Text style={muted}>{goal.message}</Text>}
           <View style={row}>
             {statusCheck}
             {actions.start &&
-              command(goal.nativeStart === "failed" ? "Retry native start" : "Start proposed goal", { kind: "start" }, true)}
+              command(
+                data.nativeCanQueue ? "Start when idle" : goal.nativeStart === "failed" ? "Retry native start" : "Start proposed goal",
+                { kind: "start" },
+                true,
+              )}
             {canEdit && <Action c={c} label="Revise" disabled={busy} onPress={edit} />}
           </View>
         </View>
@@ -490,7 +496,8 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
   };
   const newAllowed = data.writable && !id && (!goal || released(goal));
   const waiting = suggestion === "waiting";
-  const checkNative = data.nativeRequired && !data.nativeAvailable && (!goal || goal.state === "draft" || newAllowed);
+  const checkNative =
+    data.nativeRequired && !data.nativeAvailable && !data.nativeCanQueue && (!goal || goal.state === "draft" || newAllowed);
   const draftCheck = checkNative && goal?.state === "draft" && !goal.stale && !goal.incoming && !goal.pendingScope;
   const form = editor === "new" ? newAllowed : !!editor && editor.id === goal?.id && data.writable && !!goal && !terminal(goal);
   const scopeChanged =
@@ -529,6 +536,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
           {...controls}
           linked={!!data.linked}
           native={data.nativeAvailable}
+          canQueue={data.nativeCanQueue}
           nativeRequired={data.nativeRequired}
           before={editor && editor !== "new" ? editor.scope : undefined}
           changed={scopeChanged}
@@ -561,7 +569,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
         <Text style={{ color: c.foreground, fontWeight: "600" }}>
           {data.mode === "off"
             ? "Goals is off for this chat."
-            : checkNative
+            : checkNative || data.nativeCanQueue
               ? "No saved goal in Paseo Goals."
               : "This session has no goal yet."}
         </Text>

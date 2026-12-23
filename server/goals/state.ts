@@ -212,6 +212,7 @@ export function submitEvidence(g: SavedGoal, a: Extract<GoalAction, { criterionI
 }
 
 export function queue(g: SavedGoal, operation: z.infer<typeof command>) {
+  g.generation = randomUUID();
   g.nativeStart = undefined;
   g.prior = g.state;
   g.pending = operation;
@@ -219,7 +220,7 @@ export function queue(g: SavedGoal, operation: z.infer<typeof command>) {
   g.state = "pending";
   g.message =
     operation.kind === "create"
-      ? "Waiting for the current turn to finish. The native goal command has not been sent."
+      ? "Paseo will check automatically when the chat is idle and start only if there is no other native goal."
       : "Change queued until the session is idle.";
 }
 
@@ -238,6 +239,7 @@ export function observe(g: SavedGoal, n: NativeSnapshot) {
     conflict(g, "The session changed. Check the native goal.");
     return;
   }
+  if (g.pending?.kind === "create" && !g.dispatched && n.state === "unknown") return;
   if (n.state === "unknown" || n.state === "unsupported") {
     g.message =
       g.pending?.kind === "create" && g.dispatched

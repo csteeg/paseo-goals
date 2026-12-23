@@ -133,7 +133,7 @@ test("scope comparisons show removed requirements and distinguish duplicate crit
 
 test("Creating or proposing after a released goal never targets its saved revision", () => {
   const previous = { ...first, state: "stopped" as const, native: false, revision: 7 };
-  for (const kind of ["create", "propose", "mode"] as const) assert.deepEqual(changeTarget(previous, kind), { revision: 0 });
+  for (const kind of ["create", "propose", "suggest", "mode"] as const) assert.deepEqual(changeTarget(previous, kind), { revision: 0 });
   assert.deepEqual(changeTarget(previous, "delete"), { id: previous.id, revision: 7 });
   assert.deepEqual(changeTarget(first, "revise"), { id: first.id, revision: first.revision });
 });

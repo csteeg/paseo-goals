@@ -752,11 +752,13 @@ test("Smart loads guidance on demand without changing goals or prompting on ever
   assert.match(prompt, /testable multi-step work/);
   assert.match(tool.description, /action\.kind=read/);
   assert.doesNotMatch(prompt, /evidenceBatch|estimateMinutes|criteria|requiresCode/);
-  assert.ok(prompt.length < 150);
+  assert.ok(prompt.length < 175);
+  assert.match(prompt, /Superpowers/);
   assert.equal(engine.goals.summaries().length, 0);
   const empty = await send({ kind: "read" });
   assert.equal(empty.goal, null);
   assert.match(empty.instructions, /kind:"create"/);
+  assert.match(empty.instructions, /implement an agreed plan, create before coding/);
   assert.doesNotMatch(empty.instructions, /c4_progress|C4|evidenceBatch/);
   const active = await send(start);
   assert.match(active.instructions, /evidenceBatch/);
@@ -969,4 +971,84 @@ test("file links only resolve reported files in the original workspace and reche
     await symlink("private.md", path);
     await assert.rejects(file());
   }
+});
+
+test("Suggest with AI uses one turn in this chat and even a create becomes an editable draft", async (t) => {
+  const { f, engine, send, tool } = await interactiveTool(t);
+  const sent: string[] = [];
+  Object.assign(f.host.agents, {
+    ref: () => ({
+      refresh: async () => ({ agent: f.agent }),
+      queue: { list: async () => ({ held: false, items: [] }) },
+      send: async (text: string, options: { activeTurnBehavior: string }) => {
+        assert.equal(options.activeTurnBehavior, "queue");
+        sent.push(text);
+      },
+    }),
+  });
+  const request = { agentId: "test", requestId: "suggestion1", revision: 0, action: { kind: "suggest" as const } };
+  assert.equal(tool.input.safeParse(request).success, false);
+  await Promise.all([engine.goals.change(f.host, request), engine.goals.change(f.host, request)]);
+  assert.equal(engine.goals.suggestion("test"), "waiting");
+  await assert.rejects(engine.goals.change(f.host, { ...request, requestId: "second" }), /turn/);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /action.kind=propose/);
+  assert.match(sent[0]!, /agreed plan/);
+  assert.match((await send({ kind: "read" })).instructions, /kind:"propose"/);
+  const draft = await send(start);
+  assert.equal(draft.goal.state, "draft");
+  assert.equal(draft.goal.nativeActive, false);
+  assert.match(draft.instructions, /Start proposed goal/);
+  assert.equal(engine.goals.queuedStart("test"), undefined);
+  engine.ended(f.host, "test", true);
+  assert.equal(engine.goals.suggestion("test"), undefined);
+  await assert.rejects(engine.goals.change(f.host, { ...request, requestId: "third" }), /existing goal/);
+  const active = await engine.goals.change(f.host, {
+    ...request,
+    id: draft.goal.id,
+    revision: draft.goal.revision,
+    requestId: "explicit",
+    action: { kind: "start" },
+  });
+  assert.equal(active.goal?.state, "active");
+  assert.equal(sent.length, 1);
+});
+
+test("AI suggestions respect session mode, ownership, idle state and ambiguous delivery", async (t) => {
+  const { f, engine } = await interactiveTool(t);
+  const request = { agentId: "test", requestId: "req", revision: 0, action: { kind: "suggest" as const } };
+  const ask = () => engine.goals.change(f.host, request);
+  let held = true,
+    attempts = 0;
+  Object.assign(f.host.agents, {
+    ref: () => ({
+      refresh: async () => ({ agent: f.agent }),
+      queue: { list: async () => ({ held, items: [] }) },
+      send: async () => {
+        attempts++;
+        throw Error("private provider failure");
+      },
+    }),
+  });
+  f.prefs.goalMode = "monitor";
+  await assert.rejects(ask(), /mode/);
+  f.prefs.goalMode = "suggest";
+  await assert.rejects(ask(), /Reopen/);
+  f.prefs.goalMode = "smart";
+  f.native.busy = true;
+  await assert.rejects(ask(), /turn/);
+  f.native.busy = false;
+  await assert.rejects(ask(), /queue/);
+  held = false;
+  assert.equal(attempts, 0);
+  await ask();
+  await ask();
+  assert.equal(attempts, 1);
+  assert.equal(engine.goals.suggestion("test"), "uncertain");
+  engine.ended(f.host, "test", false);
+  assert.equal(engine.goals.suggestion("test"), "empty");
+  engine.close("test");
+  assert.equal(engine.goals.suggestion("test"), undefined);
+  await assert.rejects(ask());
+  assert.equal(attempts, 1);
 });

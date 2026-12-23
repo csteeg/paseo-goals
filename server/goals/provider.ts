@@ -1,7 +1,7 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { sensitive } from "./policy.ts";
 import { setTimeout as wait } from "node:timers/promises";
-import { claudeState, codexState, type ObservedGoal } from "./provider-state.ts";
+import { claudeState, codexState, TranscriptChanging, TranscriptLimit, type ObservedGoal } from "./provider-state.ts";
 
 type Host = PluginHandlerContext["paseo"];
 export type NativeSnapshot = {
@@ -88,7 +88,17 @@ export async function readNative(paseo: Host, agentId: string): Promise<NativeSn
     if (observed && sensitive(observed.objective)) return unknown(snapshot, unavailable);
     if (observed) return { ...snapshot, ...observed };
     return { ...snapshot, state: "none" };
-  } catch {
+  } catch (error) {
+    if (error instanceof TranscriptLimit)
+      return unknown(
+        snapshot,
+        "Claude’s session history exceeds the safe read limit. Check the original Claude session for an existing goal.",
+      );
+    if (error instanceof TranscriptChanging)
+      return unknown(snapshot, "Claude is still updating the session history. Check again when this turn ends.");
+    if (snapshot.provider === "claude")
+      return unknown(snapshot, "Paseo could not verify the goal in this Claude profile’s session history.");
+    if (snapshot.provider === "codex") return unknown(snapshot, "Paseo could not verify the goal in this Codex profile’s local database.");
     return unknown(snapshot, unavailable);
   }
 }

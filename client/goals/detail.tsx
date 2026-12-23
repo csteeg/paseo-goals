@@ -1,5 +1,4 @@
 import { useSettings, useRpc, type PluginHostNavigationActions } from "@getpaseo/plugin/client";
-import { SettingsCard, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, useRef, useEffect } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -12,14 +11,14 @@ import { Plan } from "./plan.tsx";
 import { ReportedFiles } from "./files.tsx";
 import { Question, Result, useStalled } from "./activity.tsx";
 import { completion } from "../../shared/goals/activity.ts";
-import type { DecisionMode, Criterion, GoalAction, GoalDetail as Detail, GoalMode } from "../../shared/goals/model.ts";
+import type { DecisionMode, Criterion, GoalAction, GoalDetail as Detail } from "../../shared/goals/model.ts";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 type Palette = PluginSurfaceProps["theme"]["colors"];
 import { Action, Field, row, type Controls } from "./controls.tsx";
 import { GoalEditor } from "./editor.tsx";
 import { useGoalFeed, useGoals } from "./use-goals.ts";
 import { canRevise, changeTarget, criteriaDiff, forAgent, goalControls, released, scopeDiff, terminal } from "./view.ts";
-import { modes } from "./settings.tsx";
+import { ModePicker } from "./mode.tsx";
 
 const date = (at: string) => new Date(at).toLocaleString("en-GB");
 const duration = (seconds: number) => (seconds < 60 ? Math.floor(seconds) + " s" : Math.floor(seconds / 60) + " min");
@@ -163,18 +162,18 @@ function RecordView({
   goal,
   busy,
   submit,
-  newGoal,
   edit,
   onOpened,
+  statusCheck,
   decisionMode,
   stalled,
 }: {
   onOpened: () => void;
+  statusCheck?: React.ReactNode;
   decisionMode: DecisionMode;
   stalled: boolean;
   data: GoalResponse;
   goal: Detail;
-  newGoal: (() => void) | null;
   edit: () => void;
 } & Controls) {
   const [history, setHistory] = useState(false);
@@ -214,20 +213,41 @@ function RecordView({
           {goal.stale ? goalStateLabel(goal) + " · Last update" : "Updated"} · {date(goal.updatedAt)}
         </Text>
       </View>
-      <GoalNotice key={goal.revision} c={c} goal={goal} message={data.message} />
-      {!goal.stale &&
-        !goal.question &&
-        (goal.state === "blocked" || goal.state === "limited" || goal.nativeStart === "failed" || (goal.state === "active" && blocked)) && (
-          <Text style={{ color: c.statusDanger, fontWeight: "600" }}>
-            {goal.nativeStart === "failed"
-              ? "Check the session before retrying."
-              : goal.state === "limited"
-                ? "Check the provider limit."
-                : blocked
-                  ? "Blocked · " + blocked.title
-                  : "Check the blocker in the original session."}
+      {goal.state === "draft" && !goal.stale && !goal.pendingScope && !goal.incoming ? (
+        <View style={{ gap: 8 }}>
+          <Text style={{ color: c.foregroundMuted }}>
+            {goal.nativeStart === "failed" ? "Draft saved. No native command was sent. " : "Draft only. "}
+            {!goal.total
+              ? "Choose Revise to add a testable criterion."
+              : !data.writable
+                ? "Switch to an active mode to edit this goal."
+                : statusCheck
+                  ? "Check native status once the chat is idle."
+                  : actions.start
+                    ? "Review the goal before starting."
+                    : ""}
           </Text>
-        )}
+          {!!data.message && <Text style={muted}>{data.message}</Text>}
+          {!!goal.message && !goal.nativeStart && goal.message !== data.message && <Text style={muted}>{goal.message}</Text>}
+          <View style={row}>
+            {statusCheck}
+            {actions.start &&
+              command(goal.nativeStart === "failed" ? "Retry native start" : "Start proposed goal", { kind: "start" }, true)}
+            {canEdit && <Action c={c} label="Revise" disabled={busy} onPress={edit} />}
+          </View>
+        </View>
+      ) : (
+        <GoalNotice key={goal.revision} c={c} goal={goal} message={data.message} />
+      )}
+      {!goal.stale && !goal.question && (goal.state === "blocked" || goal.state === "limited" || (goal.state === "active" && blocked)) && (
+        <Text style={{ color: c.statusDanger, fontWeight: "600" }}>
+          {goal.state === "limited"
+            ? "Check the provider limit."
+            : blocked
+              ? "Blocked · " + blocked.title
+              : "Check the blocker in the original session."}
+        </Text>
+      )}
       <ScopeChanges goal={goal} writable={writable && !final} c={c} busy={busy} submit={submit} />
       <Question
         mode={decisionMode}
@@ -291,21 +311,19 @@ function RecordView({
         <Text style={muted}>Pausing stops the current Claude run. Resuming starts the same goal again.</Text>
       )}
       <View style={row}>
-        {actions.start &&
-          !goal.pendingScope &&
-          !goal.incoming &&
-          command(goal.nativeStart === "failed" ? "Retry native start" : "Start proposed goal", { kind: "start" }, true)}
         {actions.pause && command("Pause", { kind: "pause" })}
         {actions.resume && !goal.pendingScope && !goal.incoming && command("Resume", { kind: "resume" }, true)}
-        {canEdit && canRevise(goal) && <Action c={c} label="Revise" disabled={busy} onPress={edit} />}
+        {canEdit && (goal.state !== "draft" || goal.stale) && canRevise(goal) && (
+          <Action c={c} label="Revise" disabled={busy} onPress={edit} />
+        )}
         {actions.verify &&
+          (goal.state !== "draft" || goal.stale) &&
           goal.audit?.state !== "running" &&
           goal.audit?.state !== "passed" &&
           command(goal.state === "review" && ["independent", "strict"].includes(goal.verification) ? "Verify independently" : "Verify", {
             kind: "verify",
           })}
         {writable && !goal.native && goal.state === "active" && !goal.question && command("Finish work", { kind: "finish" })}
-        {data.writable && final && newGoal && <Action c={c} label="New goal" disabled={busy} onPress={newGoal} />}
         {actions.remove && !confirm && (
           <Action
             c={c}
@@ -430,7 +448,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
   const [editor, setEditor] = useState<"new" | Detail | null>(null);
   const data = details.data;
   const goal = data?.goal;
-  const { goals, plan } = useGoalFeed(hostId, agentId);
+  const { goals, plan, suggestion } = useGoalFeed(hostId, agentId);
   const live = id ? goals.find((g) => g.id === id) : forAgent(goals, agentId);
   const stalled = useStalled(live ? [live] : [], settings.status === "ready" ? settings.values.stallMinutes : 0);
   const refresh = details.refetch;
@@ -471,6 +489,9 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
     }
   };
   const newAllowed = data.writable && !id && (!goal || released(goal));
+  const waiting = suggestion === "waiting";
+  const checkNative = data.nativeRequired && !data.nativeAvailable && (!goal || goal.state === "draft" || newAllowed);
+  const draftCheck = checkNative && goal?.state === "draft" && !goal.stale && !goal.incoming && !goal.pendingScope;
   const form = editor === "new" ? newAllowed : !!editor && editor.id === goal?.id && data.writable && !!goal && !terminal(goal);
   const scopeChanged =
     !!editor &&
@@ -495,7 +516,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
         </Text>
       )}
       {(form || !goal) && !!data.message && (
-        <Text selectable style={{ color: c.statusWarning }}>
+        <Text selectable style={{ color: checkNative ? c.foregroundMuted : c.statusWarning }}>
           {data.message}
         </Text>
       )}
@@ -516,6 +537,16 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
       ) : goal ? (
         <RecordView
           key={goal.id}
+          statusCheck={
+            draftCheck ? (
+              <Action
+                c={c}
+                label={details.isFetching ? "Checking…" : "Check native status"}
+                disabled={busy || details.isFetching}
+                onPress={() => void refresh()}
+              />
+            ) : undefined
+          }
           onOpened={() =>
             goal.workspaceId && openWorkspace ? openWorkspace({ workspaceId: goal.workspaceId, serverId: hostId }) : close()
           }
@@ -524,41 +555,70 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
           {...controls}
           data={data}
           goal={goal.story && live?.id === goal.id && live.revision === goal.revision && plan ? { ...goal, step: live.step, plan } : goal}
-          newGoal={newAllowed ? () => setEditor("new") : null}
           edit={() => setEditor(goal)}
         />
       ) : (
+        <Text style={{ color: c.foreground, fontWeight: "600" }}>
+          {data.mode === "off"
+            ? "Goals is off for this chat."
+            : checkNative
+              ? "No saved goal in Paseo Goals."
+              : "This session has no goal yet."}
+        </Text>
+      )}
+      {!form && newAllowed && (
         <View style={{ gap: 8 }}>
-          <Text style={{ color: c.foreground }}>This session has no goal yet.</Text>
-          {newAllowed && <Action c={c} label="New goal" primary disabled={controls.busy} onPress={() => setEditor("new")} />}
+          <View style={row}>
+            <Action
+              c={c}
+              label={waiting ? "Asking agent…" : "Suggest with AI"}
+              primary
+              disabled={controls.busy || waiting}
+              onPress={() => void submit({ kind: "suggest" })}
+            />
+            <Action c={c} label="New goal" disabled={controls.busy || waiting} onPress={() => setEditor("new")} />
+          </View>
+          <Text style={{ color: c.foregroundMuted, fontSize: 13, lineHeight: 18 }} accessibilityLiveRegion="polite">
+            {waiting
+              ? "Waiting for this chat’s agent to propose a goal."
+              : suggestion === "empty"
+                ? "No draft was saved. Check the agent’s reply in this chat."
+                : suggestion === "uncertain"
+                  ? "Delivery is uncertain. Check the chat before asking again."
+                  : "Ask this chat’s agent for an editable draft. Uses one chat turn. You decide when to start."}
+          </Text>
         </View>
+      )}
+      {!form && checkNative && !draftCheck && data.writable && (
+        <Text style={{ color: c.foregroundMuted, fontSize: 13, lineHeight: 18 }}>
+          Check when the chat is idle. You can start a draft once the provider confirms there is no existing goal.
+        </Text>
       )}
       {!!error && (
         <Text accessibilityRole="alert" selectable style={{ color: c.statusDanger }}>
           {error}
         </Text>
       )}
-      {(!form || details.isError) && (
+      {((!form && !draftCheck) || details.isError) && (
         <View style={row}>
           <Action
             c={c}
-            label={details.isFetching ? "Refreshing…" : "Refresh"}
+            label={details.isFetching ? "Refreshing…" : checkNative ? "Check native status" : "Refresh"}
             disabled={busy || details.isFetching}
             onPress={() => void refresh()}
           />
         </View>
       )}
       {!form && !id && mode !== "monitor" && (
-        <SettingsCard>
-          <SettingsSelect<GoalMode | "host">
-            label="Mode for this session"
-            hint="Reopen the session to load the new instructions. A native goal may stay active."
-            options={[{ value: "host", label: "Host default (" + mode + ")" }, ...modes]}
-            disabled={controls.busy}
-            value={data.override ?? "host"}
-            onValueChange={(value) => void submit({ kind: "mode", mode: value === "host" ? null : value })}
+        <View style={{ borderTopWidth: 1, borderTopColor: c.border, paddingTop: 6 }}>
+          <ModePicker
+            c={c}
+            host={mode}
+            value={data.override ?? null}
+            disabled={controls.busy || waiting}
+            onChange={(mode) => void submit({ kind: "mode", mode })}
           />
-        </SettingsCard>
+        </View>
       )}
     </View>
   );

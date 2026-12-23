@@ -84,36 +84,48 @@ const verdict = z.object({
 
 // Bounded scan: only a complete start marker establishes identity. An end marker is
 // a clear, not proof of success. Replacing the condition gives a new run its own id.
-export function transcriptGoal(thread: string, lines: string[], complete: boolean): ObservedGoal | null {
+function transcriptReader(thread: string) {
   let latest: ObservedGoal | null = null;
   let capped = false;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i]!;
-    if (!line.includes("goal_status") && !line.includes("A hook blocked the turn")) continue;
-    const data = JSON.parse(line);
-    if (data.sessionId !== thread || data.isSidechain === true) continue;
-    if (data.type === "system" && typeof data.content === "string" && data.content.startsWith("A hook blocked the turn") && !latest)
-      capped = true;
-    if (data.type !== "attachment" || data.attachment?.type !== "goal_status") continue;
-    const { uuid: id, attachment } = verdict.parse(data);
-    if (latest && attachment.condition !== latest.objective) throw invalid();
-    if (attachment.sentinel) {
-      if (attachment.met) {
-        if (latest) throw invalid();
-        return null;
+  return (lines: string[], complete: boolean): ObservedGoal | null | undefined => {
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i]!;
+      if (!line.includes("goal_status") && !line.includes("A hook blocked the turn")) continue;
+      const data = JSON.parse(line);
+      if (data.sessionId !== thread || data.isSidechain === true) continue;
+      if (data.type === "system" && typeof data.content === "string" && data.content.startsWith("A hook blocked the turn") && !latest)
+        capped = true;
+      if (data.type !== "attachment" || data.attachment?.type !== "goal_status") continue;
+      const { uuid: id, attachment } = verdict.parse(data);
+      if (latest && attachment.condition !== latest.objective) throw invalid();
+      if (attachment.sentinel) {
+        if (attachment.met) {
+          if (latest) throw invalid();
+          return null;
+        }
+        return { id, objective: attachment.condition, seconds: null, state: latest?.state ?? "active" };
       }
-      return { id, objective: attachment.condition, seconds: null, state: latest?.state ?? "active" };
+      latest ??= {
+        id,
+        objective: attachment.condition,
+        seconds: null,
+        state: attachment.failed || capped ? "blocked" : attachment.met ? "complete" : "active",
+      };
     }
-    latest ??= {
-      id,
-      objective: attachment.condition,
-      seconds: null,
-      state: attachment.failed || capped ? "blocked" : attachment.met ? "complete" : "active",
-    };
-  }
-  if (!complete || latest) throw invalid();
-  return null;
+    if (!complete) return undefined;
+    if (latest) throw invalid();
+    return null;
+  };
 }
+
+export function transcriptGoal(thread: string, lines: string[], complete: boolean): ObservedGoal | null {
+  const result = transcriptReader(thread)(lines, complete);
+  if (result === undefined) throw invalid();
+  return result;
+}
+
+export class TranscriptLimit extends Error {}
+export class TranscriptChanging extends Error {}
 
 export async function claudeState(thread: string, cwd: string, env: NodeJS.ProcessEnv): Promise<ObservedGoal | null> {
   uuid.parse(thread);
@@ -123,22 +135,40 @@ export async function claudeState(thread: string, cwd: string, env: NodeJS.Proce
   const project = join(root, "projects", key);
   if (!(await lstat(project)).isDirectory()) throw invalid();
   const file = join(project, thread + ".jsonl");
-  const { size } = await regular(file);
-  const maxBytes = 4 * 1024 * 1024;
-  const start = Math.max(0, size - maxBytes);
+  const first = await regular(file);
+  if (!first.size) throw new TranscriptChanging();
+  // Scan backwards in bounded chunks. A recent marker normally ends the read
+  // immediately. Never interpret a partial history as an empty session.
+  const limit = Math.max(0, first.size - 32 * 1024 * 1024);
   const input = await openToRead(file);
+  const consume = transcriptReader(thread);
   try {
-    const buffer = Buffer.alloc(size - start);
-    if (
-      !size ||
-      (await input.read(buffer, buffer.length, start)) !== buffer.length ||
-      buffer.at(-1) !== 10 ||
-      (await regular(file)).size !== size
-    )
-      throw invalid();
-    const lines = buffer.toString("utf8").split("\n");
-    if (start) lines.shift();
-    return transcriptGoal(thread, lines, !start);
+    let end = first.size;
+    let suffix: Buffer = Buffer.alloc(0);
+    while (end > limit) {
+      const start = Math.max(limit, end - 512 * 1024);
+      const chunk = Buffer.alloc(end - start);
+      if ((await input.read(chunk, chunk.length, start)) !== chunk.length || (end === first.size && chunk.at(-1) !== 10))
+        throw new TranscriptChanging();
+      end = start;
+      const data: Buffer = suffix.length ? Buffer.concat([chunk, suffix]) : chunk;
+      const offset = start ? data.indexOf(10) + 1 : 0;
+      if (start && !offset) {
+        if (data.length > 8 * 1024 * 1024) throw new TranscriptLimit();
+        suffix = data;
+        continue;
+      }
+      suffix = data.subarray(0, offset);
+      const block = data.subarray(offset);
+      const lines = block.includes("goal_status") || block.includes("A hook blocked the turn") ? block.toString("utf8").split("\n") : [];
+      const result = consume(lines, !start);
+      if (result !== undefined) {
+        const after = await regular(file);
+        if (first.ino !== after.ino || first.size !== after.size || first.mtimeMs !== after.mtimeMs) throw new TranscriptChanging();
+        return result;
+      }
+    }
+    throw new TranscriptLimit();
   } finally {
     await input.close();
   }

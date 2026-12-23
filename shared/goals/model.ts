@@ -164,6 +164,7 @@ export const goalAction = z.discriminatedUnion("kind", [
   evidenceBatch,
   z.object({ kind: z.literal("answer"), answer: text(600) }),
   z.object({ kind: z.literal("mode"), mode: goalMode.nullable() }),
+  z.object({ kind: z.literal("suggest") }),
   z.object({
     kind: z.enum([
       "start",

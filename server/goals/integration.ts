@@ -52,7 +52,13 @@ function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string, sett
         const creating = action.kind === "create" || action.kind === "propose";
         const result = {
           mode: reply.mode,
-          instructions: toolInstructions(reply, action.kind, linked, id, revision),
+          instructions: toolInstructions(
+            goals.proposalOnly(agentId) ? { ...reply, mode: "manual" } : reply,
+            action.kind,
+            linked,
+            id,
+            revision,
+          ),
           whileWaiting:
             g?.question && !g.stale && (g.state === "active" || g.state === "blocked")
               ? decision((await settings()).decisionMode ?? "independent", g)
@@ -180,6 +186,7 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
               const row = {
                 goals: goal ? [goal] : [],
                 c4Available: event.board.c4Available,
+                suggestion: goals.suggestion(agentId),
                 result: goal ? goals.result(goal.id) : undefined,
                 plan: goal && includePlan ? goals.currentPlan(goal.id) : undefined,
               };
@@ -222,7 +229,7 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
       return;
     }
     const passive = request.reason === "import" || request.tools.some((t) => goalToolNames.has(t.name));
-    const nonce = goals.opened(request.agentId, passive);
+    const nonce = goals.opened(request.agentId, passive, settings);
     const mode = goals.mode(request.agentId, settings);
     if (mode === "off" || mode === "monitor") return;
     return {
@@ -231,6 +238,7 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
     };
   }
   function ended(p: Paseo, id: string, success: boolean) {
+    goals.endSuggestion(id);
     cancel(id);
     if (closed) return;
     // Do not await ref.send from a blocking turn hook. Wait for the daemon to publish its idle state.

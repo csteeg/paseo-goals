@@ -10,6 +10,7 @@ import { agentAllowed, effectiveMode, eligible, sensitive, targetOf } from "./po
 import { bounded, changeNative, readNative, type NativeSnapshot } from "./provider.ts";
 import { inspect, ready, validate } from "./verifier.ts";
 import { fingerprint } from "./state.ts";
+import { suggestionPrompt } from "./instructions.ts";
 import { GoalRepository } from "./repository.ts";
 import {
   archiveScope,
@@ -60,7 +61,8 @@ export class Goals {
   private readonly children = new Set<string>();
   private readonly listeners = new Set<(story: boolean) => void>();
   private readonly pendingGeneration = new Map<string, string>();
-  private readonly sessions = new Map<string, string>();
+  private readonly sessions = new Map<string, { nonce: string; mode?: GoalMode }>();
+  private readonly suggestions = new Map<string, { requestId: string; status: "waiting" | "empty" | "uncertain" | "done" }>();
   private stopped = false;
   constructor(deps: GoalDeps) {
     this.deps = deps;
@@ -71,6 +73,7 @@ export class Goals {
     this.cancelJobs();
     this.listeners.clear();
     this.sessions.clear();
+    this.suggestions.clear();
   }
   notify(story = false) {
     for (const f of this.listeners) f(story);
@@ -91,12 +94,12 @@ export class Goals {
   remember(id: string, child: boolean) {
     if (child) this.children.add(id);
   }
-  opened(id: string, passive: boolean) {
+  opened(id: string, passive: boolean, settings?: Preferences) {
     this.pendingGeneration.delete(id);
     if (passive) this.passive.add(id);
     else this.passive.delete(id);
     const nonce = crypto.randomUUID();
-    this.sessions.set(id, nonce);
+    this.sessions.set(id, { nonce, mode: settings ? this.mode(id, settings) : undefined });
     return nonce;
   }
   closed(id: string) {
@@ -104,6 +107,7 @@ export class Goals {
     const g = this.find(id);
     if (g) this.jobs.get(g.id)?.abort();
     this.sessions.delete(id);
+    this.suggestions.delete(id);
     this.pendingGeneration.delete(id);
     this.overrides.delete(id);
   }
@@ -117,7 +121,7 @@ export class Goals {
       this.mode(id, settings) === mode &&
       (await this.deps.owned()) &&
       !this.stopped &&
-      (!nonce || nonce === this.sessions.get(id))
+      (!nonce || nonce === this.sessions.get(id)?.nonce)
     );
   }
   private readonly planActivity = new Map<string, string>();
@@ -183,6 +187,7 @@ export class Goals {
       g.pending = null;
       if (g.state === "draft") {
         g.native = false;
+        g.stale = g.sourceStale;
         g.nativeStart = "failed";
       }
       g.message = "Native goal not sent. Could not confirm that the original session was idle. Refresh and retry when ready.";
@@ -322,6 +327,8 @@ export class Goals {
         detail.timeline = [];
       }
     }
+    if (g?.state === "draft" && nativeProvider(n) && (n.id || n.objective))
+      message = "A native goal already exists. Review it in the original chat before starting this draft.";
     if (mode === "monitor") message = message || "Read-only mode. Check the host settings and session.";
     return {
       goal: detail,
@@ -401,11 +408,74 @@ export class Goals {
       return this.reply(g, mode, n, writable, agentId);
     });
   }
+  suggestion(id: string) {
+    const status = this.suggestions.get(id)?.status;
+    return status === "done" ? undefined : status;
+  }
+  proposalOnly(id: string) {
+    const status = this.suggestion(id);
+    return status === "waiting" || status === "uncertain";
+  }
+  endSuggestion(id: string) {
+    const request = this.suggestions.get(id);
+    if (!request || (request.status !== "waiting" && request.status !== "uncertain")) return;
+    const goal = this.find(id);
+    request.status = goal && !terminal(goal) ? "done" : "empty";
+    this.notify();
+  }
+  private async suggest(p: Paseo, agentId: string, requestId: string, mode: GoalMode) {
+    const session = this.sessions.get(agentId);
+    requireGoal(session && session.mode === mode, "Reopen this chat to load the Goals tool for the selected mode.");
+    const goal = this.find(agentId);
+    const previous = this.suggestions.get(agentId);
+    const { n, target } = await this.context(p, agentId);
+    if (goal)
+      requireGoal(
+        matchesBinding(goal, n) &&
+          (goal.target === undefined || goal.target === target) &&
+          (!goal.story || same(goal.story, this.deps.sources?.resolve(target))),
+        "Open the original chat to review the last goal.",
+      );
+    if (previous?.requestId === requestId) return this.reply(goal, mode, n, true, agentId, target !== null);
+    requireGoal(
+      !this.repo.incomplete && (!goal || (terminal(goal) && !goal.native)) && !n.id && !n.objective,
+      "Review the existing goal first.",
+    );
+    requireGoal(!n.busy && previous?.status !== "waiting", "Wait for the current turn to finish.");
+    const ref = p.agents.ref(agentId);
+    const queue = await bounded(ref.queue.list({ timeout: 3000 }));
+    requireGoal(!queue.held && !queue.items.length, "Wait for the session queue to clear.");
+    const current = await this.context(p, agentId);
+    requireGoal(
+      !current.n.busy &&
+        !current.n.id &&
+        !current.n.objective &&
+        current.n.threadId === n.threadId &&
+        current.n.provider === n.provider &&
+        current.n.workspaceId === n.workspaceId &&
+        current.target === target &&
+        (await this.check(agentId, mode, session.nonce)),
+      "The session changed. Reopen this chat.",
+    );
+    const request: { requestId: string; status: "waiting" | "uncertain" } = { requestId, status: "waiting" };
+    this.suggestions.set(agentId, request);
+    this.notify();
+    try {
+      await bounded(ref.send(suggestionPrompt, { messageId: crypto.randomUUID(), activeTurnBehavior: "queue" }));
+    } catch {
+      request.status = "uncertain";
+      this.notify();
+    }
+    return this.reply(goal, mode, n, true, agentId, target !== null);
+  }
   async change(p: Paseo, request: Change, via?: { nonce: string; mode: GoalMode }): Promise<GoalResponse> {
-    const { agentId, id, action: a, revision, requestId } = request;
+    const { agentId, id, revision, requestId } = request;
     return this.repo.run(agentId, async () => {
       const settings = await this.deps.settings();
       const mode = this.mode(agentId, settings);
+      const proposalOnly = via && this.proposalOnly(agentId);
+      const a = proposalOnly && request.action.kind === "create" ? { ...request.action, kind: "propose" as const } : request.action;
+      requireGoal(!proposalOnly || a.kind === "propose", "This turn may only propose a goal.");
       requireGoal(!sensitive(a), "Remove secrets and credentials from the input.");
       if (!via && a.kind === "mode") {
         await this.context(p, agentId);
@@ -426,6 +496,10 @@ export class Goals {
         (await this.check(agentId, mode, via?.nonce)) && (!via || (via.mode === mode && agentAllowed(mode, a.kind))),
         "The current mode does not allow this action.",
       );
+      if (a.kind === "suggest") {
+        requireGoal(!via && !id && revision === 0);
+        return this.suggest(p, agentId, requestId, mode);
+      }
       const { n, cwd, target } = await this.context(p, agentId);
       if ("scope" in a && a.scope.checkPr)
         requireGoal(target !== null && this.deps.sources?.resolve(target), "No PR source is available on this host.");
@@ -494,12 +568,15 @@ export class Goals {
           "Review the requirements and add at least one criterion first.",
         );
         requireGoal(!n.id && !n.objective);
-        if (canNative) {
+        // A busy provider may still be writing its state. Reserve one idle check.
+        // Dispatch still requires a positively empty, matching native session.
+        const checkOnIdle = via && a.kind === "create" && nativeProvider(n) && n.busy && n.state === "unknown" && !!n.threadId;
+        if (canNative || checkOnIdle) {
           g.native = true;
           queue(g, { kind: "create", objective: nativeObjective(g) });
         } else if (nativeProvider(n)) {
           g.nativeStart = "failed";
-          g.message = "Native goal not started. The provider status could not be verified. Refresh the proposal before starting it.";
+          g.message = "Draft saved. No /goal command was sent because the native status could not be verified.";
         } else {
           g.state = "active";
           g.message = "Tracking only. Native controls are unavailable.";
@@ -851,7 +928,8 @@ export class Goals {
       g.state = "draft";
       g.native = false;
       g.nativeStart = "failed";
-      g.message = "Native goal not sent. Refresh the session and check the requirements before starting it.";
+      g.stale = g.sourceStale;
+      g.message = "Draft saved. No /goal command was sent. The native status or the requirements could not be verified.";
       await this.save(g);
       return;
     }

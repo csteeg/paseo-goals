@@ -1,38 +1,17 @@
 import { SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import type { Preferences } from "../../shared/settings.ts";
 
-export const modes = [
-  { value: "off", label: "Off" },
-  { value: "monitor", label: "Monitor" },
-  { value: "manual", label: "Manual" },
-  { value: "suggest", label: "Suggest" },
-  { value: "smart", label: "Smart" },
-  { value: "always", label: "Always" },
-] as const;
+import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { ModePicker } from "./mode.tsx";
 
-const hints = {
-  off: "A native goal may keep running. Pause it first if you want to stop.",
-  monitor: "View progress without giving the agent additional instructions.",
-  manual: "Start goals only on explicit request or with the Goal button.",
-  suggest: "The agent can propose a goal. You decide when to start it.",
-  smart: "Start a goal for a clear task with a testable outcome and follow-up work. When in doubt, the agent proposes a goal.",
-  always: "Include short, actionable tasks. Questions stay in the chat.",
-};
+type SettingsProps = { c: PluginSurfaceProps["theme"]["colors"]; values: Preferences; save: (patch: Partial<Preferences>) => void };
 
-type SettingsProps = { values: Preferences; save: (patch: Partial<Preferences>) => void };
-
-export function GoalSettings({ values, save }: SettingsProps) {
+export function GoalSettings({ c, values, save }: SettingsProps) {
   const { goalMode } = values;
   return (
     <SettingsSection title="Goals">
+      <ModePicker c={c} value={goalMode} onChange={(mode) => save({ goalMode: mode })} />
       <SettingsCard>
-        <SettingsSelect
-          label="Mode on this host"
-          value={goalMode}
-          options={modes}
-          hint={hints[goalMode] + " Reopen existing sessions to update the instructions."}
-          onValueChange={(mode) => save({ goalMode: mode })}
-        />
         <SettingsSelect
           label="While waiting for an answer"
           value={values.decisionMode ?? "independent"}

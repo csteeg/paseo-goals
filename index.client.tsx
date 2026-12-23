@@ -31,7 +31,11 @@ function Settings({ theme }: PluginSurfaceProps) {
     );
   return (
     <ScrollView contentContainerStyle={{ padding: 16 }}>
-      <GoalSettings values={settings.values} save={(patch) => void settings.save({ ...settings.values, ...patch }, settings.revision)} />
+      <GoalSettings
+        c={theme.colors}
+        values={settings.values}
+        save={(patch) => void settings.save({ ...settings.values, ...patch }, settings.revision)}
+      />
     </ScrollView>
   );
 }

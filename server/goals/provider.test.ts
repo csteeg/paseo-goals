@@ -262,3 +262,23 @@ test("Idle listeners are bounded, event driven and released on cancellation or t
     assert.equal(reads, 1);
   }
 });
+
+test("Long Claude sessions distinguish absent, early, split and recently cleared goals", async (t) => {
+  const { host, read } = await profile(t, "claude");
+  const project = join(host.home, "projects", host.home.replace(/[^a-zA-Z0-9]/g, "-"));
+  await mkdir(project, { recursive: true });
+  const file = join(project, thread + ".jsonl");
+  const padding = (JSON.stringify({ type: "assistant", text: "x".repeat(8192) }) + "\n").repeat(650);
+  const start = record(false, { sentinel: true });
+  await writeFile(file, padding);
+  assert.equal((await read()).state, "none");
+  await writeFile(file, start + "\n" + padding + record(true) + "\n");
+  assert.equal((await read()).state, "complete");
+  const trailing = JSON.stringify({ x: "a".repeat(512 * 1024 - 100) }) + "\n";
+  await writeFile(file, padding + start + "\n" + trailing);
+  assert.equal((await read()).id, marker);
+  await writeFile(file, padding + start + "\n" + record(true, { sentinel: true }) + "\n");
+  assert.equal((await read()).state, "none");
+  await writeFile(file, padding + start);
+  assert.equal((await read()).state, "unknown");
+});

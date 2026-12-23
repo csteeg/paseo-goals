@@ -771,3 +771,66 @@ test("a completed native run keeps a pending decision visible until the user ans
   assert.equal(answered.recommendation, undefined);
   assert.equal(answered.response?.answer, "HTML");
 });
+
+test("A busy native start waits for one confirmed empty session and never duplicates another goal", async (t) => {
+  for (const outcome of ["none", "unknown", "active"] as const) {
+    const f = await fixture(t, "claude");
+    f.n.busy = true;
+    f.n.state = "unknown";
+    const via = { nonce: f.goals.opened("a", false), mode: "smart" as const };
+    const queued = await f.goals.change(f.p, { agentId: "a", requestId: "plan", revision: 0, action: start }, via);
+    assert.equal(queued.goal?.nativeStart, "queued");
+    assert.equal(queued.goal?.native, false);
+    assert.equal(f.sent.length, 0);
+    f.n.busy = false;
+    f.n.state = outcome;
+    if (outcome === "active") {
+      f.n.id = "other";
+      f.n.objective = "External goal";
+    }
+    await f.goals.afterTurn(f.p, "a", true);
+    const result = await f.refresh();
+    assert.equal(f.sent.length, outcome === "none" ? 1 : 0);
+    if (outcome === "unknown") {
+      assert.equal(result.nativeStart, "failed");
+      assert.equal(result.stale, false);
+      assert.equal(result.state, "draft");
+      f.n.state = "none";
+      await f.goals.afterTurn(f.p, "a", true);
+      assert.equal(f.sent.length, 0);
+      assert.equal((await f.apply({ kind: "start" })).native, true);
+    } else if (outcome === "none") {
+      assert.equal(result.state, "active");
+      await f.goals.afterTurn(f.p, "a", true);
+      assert.equal(f.sent.length, 1);
+    } else assert.equal(result.state, "conflict");
+  }
+});
+
+test("The chat names only native draft actions that the panel can display", async (t) => {
+  const f = await fixture(t, "claude");
+  const engine = registerGoals({ addHook() {}, handle() {} } as unknown as PluginServerContext, f.deps);
+  t.after(engine.stop);
+  const opening = await engine.opening(
+    {
+      agentId: "a",
+      labels: f.agent.labels,
+      metadata: {},
+      tools: [],
+      purpose: "interactive",
+      reason: "resume",
+    } as unknown as PluginSessionOpenRequest,
+    true,
+  );
+  const tool = opening!.tool;
+  const ctx = { agent: { ...f.agent, id: "a" }, paseo: f.p, signal: new AbortController().signal } as unknown as AgentToolContext;
+  f.n.state = "unknown";
+  const draft = await tool.execute(tool.input.parse({ action: start }), ctx);
+  assert.match(JSON.parse(draft.text!).instructions, /Check native status/);
+  assert.equal(JSON.parse(draft.text!).goal.state, "draft");
+  f.n.state = "none";
+  const next = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
+  assert.match(JSON.parse(next.text!).instructions, /Retry native start/);
+  assert.doesNotMatch(JSON.parse(next.text!).instructions, /Check native status/);
+  assert.equal(f.sent.length, 0);
+});

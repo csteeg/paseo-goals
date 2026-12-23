@@ -15,11 +15,17 @@ paseo plugin install git:csteeg/paseo-goals
 3. For a non-code result, turn off the clean-commit requirement. For code, confirm evidence on the commit you actually checked. A changed commit or a dirty worktree requires rechecking.
 4. Open **Goals** in the sidebar. Select an entry to review evidence, see changes, pause, resume or return to its agent. The **Needs attention** filter highlights questions, conflicts and pending checks.
 
+## Propose a goal from the conversation
+
+Open the ring above the chat and choose **Suggest with AI**. This sends one visible request to the current agent when the chat and queue are idle. It uses the conversation already available to that agent. The plugin limits the request to a proposal, including in Smart and Always. Review the draft, choose **Revise** to edit it, then **Start proposed goal** or **Dismiss proposal**. If the task is unclear the agent can ask a question in the chat. **New goal** opens an empty form without a model call.
+
 ## Behavior
+
+Choose **Change** under the current mode to compare all modes. **Host default** follows the host setting. Reopen the session after changing modes.
 
 - **Off** disables this plugin's controls. An existing native goal can keep running. Pause it before switching off.
 - **Monitor** reads status. **Manual** allows an explicit proposal. **Suggest** lets the agent propose substantial tasks. Start proposals yourself.
-- **Smart** lets the current model choose clear, iterative tasks. **Always** includes short execution requests. Both modes instruct the agent to leave questions and brainstorming alone. Classification depends on the model.
+- **Smart** lets the current model choose clear, iterative tasks. **Always** includes short execution requests. Smart explicitly covers a request to implement an agreed plan, including a Superpowers plan. Writing a plan alone does not authorize implementation. Both modes instruct the agent to leave questions and brainstorming alone. Classification depends on the model calling the tool.
 - The plugin adds a tool and instructions to eligible chats. It leaves the original message intact. A native start sends a separate `/goal` command to an idle agent. There is no independent scheduler or extra model call for every message.
 - The agent reports evidence. The user can confirm or reject it. A provider finishing a task does not verify the acceptance criteria. Scope changes suggested by the agent need approval.
 
@@ -27,10 +33,10 @@ paseo plugin install git:csteeg/paseo-goals
 
 A board entry records a request. In a Codex or Claude Code chat, check its status before assuming the provider has started work.
 
-- **Native start queued** means the agent must finish the current turn. Paseo Goals waits briefly for the session to become idle.
+- **Native start queued** means the agent must finish the current turn. Paseo Goals waits briefly for the session to become idle. If an agent asked to create a goal while the provider status was unreadable, it checks once when idle and only sends the command after confirming the same session has no other goal.
 - **Awaiting provider** means a start is being attempted. **Start unconfirmed** means delivery is uncertain. Open the original chat and use **Refresh** in the goal details. Do not send a second `/goal`.
 - **Native active** means the provider recorded the expected goal for this session.
-- **Not started** means the plugin did not send the command. Refresh and use **Retry native start** after resolving any session or provider issue.
+- **Not started** means the plugin did not send the command. Open the goal ring and use **Check native status** when idle. **Retry native start** appears when the provider confirms that the session is free. The status check alone never starts a saved draft.
 - **Tracking only** means the plugin tracks criteria locally. This includes earlier local records. The plugin never upgrades them to native execution on its own.
 
 ## Progress in chat
@@ -158,7 +164,7 @@ Discovery files under `PASEO_HOME/goal-link` are private to the profile. Each ac
 
 ## Compatibility and storage
 
-Requires Paseo 0.20.2 or newer. Tested on the 0.20.2 daemon using the 0.20.2 SDK. Native controls depend on a matching session, readable state and an advertised goal command. Codex uses a read-only local goal database. Claude Code uses the current session's local transcript. Claude pause clears its native goal and explicit resume starts it again. Other providers support local tracking only. Native command tests use simulated agents. Live model behavior still needs validation.
+Requires Paseo 0.20.2 or newer. Tested on the 0.20.2 daemon using the 0.20.2 SDK. Native controls depend on a matching session, readable state and an advertised goal command. Codex uses a read-only local goal database. Claude Code reads the current session’s local transcript backwards in 512 KiB chunks up to 32 MiB. A missing, changing or incomplete history without a reliable marker leaves native status unknown. Claude pause clears its native goal and explicit resume starts it again. Other providers support local tracking only. Native command tests use simulated agents. Live model behavior still needs validation.
 
 Ordinary chats work without C4. Imports, managed jobs and other integrations do not get an active tool. Avoid older plugins that also issue goal commands.
 

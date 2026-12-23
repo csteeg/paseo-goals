@@ -107,7 +107,7 @@ export function released(goal: GoalSummary) {
 }
 
 export function changeTarget(goal: GoalSummary | null | undefined, kind: GoalAction["kind"]) {
-  if (!goal || kind === "create" || kind === "propose" || kind === "mode") return { revision: 0 };
+  if (!goal || kind === "create" || kind === "propose" || kind === "suggest" || kind === "mode") return { revision: 0 };
   return { id: goal.id, revision: goal.revision };
 }
 

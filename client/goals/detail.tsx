@@ -22,12 +22,12 @@ import { ModePicker } from "./mode.tsx";
 
 const date = (at: string) => new Date(at).toLocaleString("en-GB");
 const duration = (seconds: number) => (seconds < 60 ? Math.floor(seconds) + " s" : Math.floor(seconds / 60) + " min");
-const status = { open: "Open", reported: "Reported by agent, not checked yet", confirmed: "Confirmed", failed: "Failed", stale: "Recheck" };
+const status = { open: "Open", reported: "Reported by agent", confirmed: "Confirmed", failed: "Failed", stale: "Recheck" };
 const origin = { story: "Story", user: "Request", ci: "CI" };
 const actor = { user: "User", agent: "Agent", provider: "Provider" };
 const checkedBy: Record<Detail["verification"], string> = {
   off: "Nobody has to check these: the goal completes when the agent finishes. You can still confirm or reject one.",
-  basic: "You check these. The agent only reports what it did and cannot confirm its own work.",
+  basic: "The goal closes by itself once the work is finished and every criterion has evidence. Reject one if it is wrong.",
   independent: "A separate Codex agent checks these after the work is finished. You can also confirm or reject one yourself.",
   strict: "A separate Codex agent checks these after the work is finished. Then you approve the result.",
 };
@@ -46,7 +46,8 @@ function Evidence({
   busy,
   submit,
   canConfirm,
-}: { criterion: Criterion; writable: boolean; canConfirm: boolean } & Controls) {
+  rejectOnly = false,
+}: { criterion: Criterion; writable: boolean; canConfirm: boolean; rejectOnly?: boolean } & Controls) {
   const [edit, setEdit] = useState(false);
   const [note, setNote] = useState("");
   const send = async (kind: "confirm" | "reject") => {
@@ -82,20 +83,22 @@ function Evidence({
           {criterion.head && " · " + criterion.head.slice(0, 12)}
         </Text>
       )}
-      {writable &&
+      {(writable || rejectOnly) &&
         criterion.source !== "ci" &&
         (edit ? (
           <View style={{ gap: 8 }}>
             <Field c={c} label="What did you check?" value={note} set={setNote} multi max={600} />
             <View style={row}>
-              <Action
-                c={c}
-                label="Confirm"
-                icon="Check"
-                primary
-                disabled={busy || !canConfirm || !note.trim()}
-                onPress={() => void send("confirm")}
-              />
+              {!rejectOnly && (
+                <Action
+                  c={c}
+                  label="Confirm"
+                  icon="Check"
+                  primary
+                  disabled={busy || !canConfirm || !note.trim()}
+                  onPress={() => void send("confirm")}
+                />
+              )}
               <Action c={c} label="Reject" icon="X" danger disabled={busy || !note.trim()} onPress={() => void send("reject")} />
               <Action c={c} label="Cancel" icon="Undo2" disabled={busy} onPress={() => setEdit(false)} />
             </View>
@@ -103,7 +106,7 @@ function Evidence({
         ) : (
           <View style={row}>
             {/* A rejected or outdated note is no evidence, so those need a new note. */}
-            {(criterion.status === "open" || criterion.status === "reported") && (
+            {!rejectOnly && (criterion.status === "open" || criterion.status === "reported") && (
               <Action
                 c={c}
                 label="Confirm"
@@ -116,7 +119,13 @@ function Evidence({
                 }
               />
             )}
-            <Action c={c} label="Add note or reject" icon="ClipboardCheck" disabled={busy} onPress={() => setEdit(true)} />
+            <Action
+              c={c}
+              label={rejectOnly ? "Reject" : "Add note or reject"}
+              icon="ClipboardCheck"
+              disabled={busy}
+              onPress={() => setEdit(true)}
+            />
           </View>
         ))}
     </View>
@@ -436,6 +445,7 @@ function RecordView({
           busy={busy}
           canConfirm={canConfirm}
           writable={canEdit && goal.state !== "draft"}
+          rejectOnly={data.writable && goal.state === "verified" && goal.verification === "basic"}
         />
       ))}
       <Action c={c} label={history ? "Hide history" : "Show request and history"} icon="History" onPress={() => setHistory(!history)} />

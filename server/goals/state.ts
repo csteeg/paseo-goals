@@ -157,7 +157,11 @@ export function fingerprint(g: SavedGoal) {
 export function recount(g: SavedGoal) {
   g.total = g.criteria.length;
   g.confirmed = g.criteria.filter((c) => c.status === "confirmed").length;
-  const verified = g.total > 0 && g.confirmed === g.total && !g.question && !g.pendingScope && !g.incoming && !g.stale && !g.pending;
+  // Basic closes on the agent's own evidence: nobody clicks through criteria. The user can still reject.
+  // Story goals stay manual, C4 reads their state.
+  const passed = (c: Criterion) =>
+    c.status === "confirmed" || (g.verification === "basic" && !g.story && c.source !== "ci" && c.status === "reported");
+  const verified = g.total > 0 && g.criteria.every(passed) && !g.question && !g.pendingScope && !g.incoming && !g.stale && !g.pending;
   if (g.state === "verified" || g.state === "review" || g.state === "completed") {
     if (g.verification === "off" && !g.stale && !g.incoming && !g.pendingScope && !g.pending && !g.question) {
       g.state = "completed";

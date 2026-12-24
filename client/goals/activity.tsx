@@ -91,10 +91,11 @@ export function Question({
 export function Result({ goal, result, c, onOpened }: { onOpened?: () => void; goal: GoalSummary; result: ResultCard; c: Palette }) {
   if (goal.stale || !["completed", "verified"].includes(goal.state)) return null;
   const verified = goal.state === "verified";
+  const unchecked = verified && goal.confirmed < goal.total;
   return (
     <View style={{ gap: 6, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
       <Text accessibilityRole="header" style={{ color: verified ? c.statusSuccess : c.foreground, fontWeight: "600" }}>
-        {verified ? "Goal verified" : "Completed without verification"}
+        {unchecked ? "Goal done" : verified ? "Goal verified" : "Completed without verification"}
       </Text>
       <Text selectable style={{ color: c.foreground, fontWeight: "600" }}>
         {goal.title}
@@ -103,6 +104,7 @@ export function Result({ goal, result, c, onOpened }: { onOpened?: () => void; g
         {goalCountLabel(goal)} · Verification {result.verification}
         {result.approved ? " · Approved" : ""}
       </Text>
+      {unchecked && <Text style={{ color: c.foregroundMuted }}>Closed on the agent’s evidence. You have not checked it yourself.</Text>}
       {!!result.report && (
         <Text selectable style={{ color: c.foreground }}>
           {result.report.summary}

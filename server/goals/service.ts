@@ -611,8 +611,10 @@ export class Goals {
           this.notify(!!g.story);
           return this.reply(undefined, mode, n, true, agentId, target !== null);
         }
+        // A goal that closed by itself can still be rejected, as long as no newer goal took its place.
+        const reopen = a.kind === "reject" && g.state === "verified" && g.verification === "basic" && this.find(agentId)?.id === g.id;
         requireGoal(
-          (!terminal(g) || ((g.state === "verified" || g.state === "completed") && g.native && a.kind === "stop")) &&
+          (!terminal(g) || reopen || ((g.state === "verified" || g.state === "completed") && g.native && a.kind === "stop")) &&
             (matchesBinding(g, n) || (a.kind === "stop" && g.state === "conflict")),
           "This goal is complete or belongs to another session.",
         );

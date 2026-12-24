@@ -82,8 +82,8 @@ test("Local-only goals preserve evidence, user confirmation, pause and history o
   assert.equal((await reloaded.read(f.host, "test")).goal?.state, "paused");
   await f.apply({ kind: "resume" });
   await f.apply({ kind: "evidence", criterionId, note: "Report prepared" });
-  assert.equal((await f.apply({ kind: "finish" })).state, "review");
-  assert.equal((await f.apply({ kind: "confirm", criterionId, note: "Checked references" })).state, "verified");
+  await f.apply({ kind: "confirm", criterionId, note: "Checked references" });
+  assert.equal((await f.apply({ kind: "finish" })).state, "verified");
   assert.equal((await new Goals(f.deps).read(f.host, "test")).goal?.confirmed, 1);
   await f.apply({ kind: "delete" });
   assert.equal((await new Goals(f.deps).read(f.host, "test")).goal, null);

@@ -220,3 +220,38 @@ test("a dropped Codex revision says to clear the finished goal first", async (t)
   assert.equal(draft.state, "draft");
   assert.match(draft.message, /\/goal clear/);
 });
+
+const evidence = (g: GoalDetail): GoalAction => ({ kind: "evidence", criterionId: g.criteria[0]!.id, note: "curl returned 200" });
+
+test("a finished goal closes on the agent's evidence, and the user can still reject it", async (t) => {
+  const f = await setup(t, "claude");
+  const g = await f.apply(create);
+  await f.apply(evidence(g));
+  Object.assign(f.native, { state: "complete", ended: true });
+  await f.idle();
+  const done = await f.read();
+  assert.equal(done.state, "verified");
+  assert.equal(done.confirmed, 0);
+  const rejected = await f.apply({ kind: "reject", criterionId: g.criteria[0]!.id, note: "It returns 500" });
+  assert.equal(rejected.state, "review");
+});
+
+test("a finished goal without evidence waits, and closes once the evidence arrives", async (t) => {
+  const f = await setup(t, "claude");
+  await f.apply(create);
+  Object.assign(f.native, { state: "complete", ended: true });
+  await f.idle();
+  const waiting = await f.read();
+  assert.equal(waiting.state, "review");
+  assert.equal((await f.apply(evidence(waiting))).state, "verified");
+});
+
+test("the independent level does not close on the agent's evidence alone", async (t) => {
+  const f = await setup(t, "claude");
+  f.prefs.verification = "independent";
+  const g = await f.apply(create);
+  await f.apply(evidence(g));
+  Object.assign(f.native, { state: "complete", ended: true });
+  await f.idle();
+  assert.equal((await f.read()).state, "review");
+});

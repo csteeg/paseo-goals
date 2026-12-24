@@ -24,6 +24,8 @@ export function goalStateLabel(goal: GoalSummary) {
   if (goal.nativeStart) return startLabels[goal.nativeStart];
   if (goal.stale) return "Out of date";
   if (goal.state === "active") return goal.native ? "Native active" : "Tracking only";
+  // Closed on the agent's evidence, not on anyone's check.
+  if (goal.state === "verified" && goal.confirmed < goal.total) return "Done";
   return labels[goal.state];
 }
 export function goalProgress(goal: GoalSummary) {

@@ -28,7 +28,7 @@ Choose **Change** under the current mode to compare all modes. **Host default** 
 - **Smart** lets the current model choose clear, iterative tasks. **Always** includes short execution requests. Smart explicitly covers a request to implement an agreed plan, including a Superpowers plan. Writing a plan alone does not authorize implementation. Both modes instruct the agent to leave questions and brainstorming alone. Classification depends on the model calling the tool.
 - The plugin adds a tool and instructions to eligible chats. It leaves the original message intact. A native start sends a separate `/goal` command to an idle agent. There is no independent scheduler or extra model call for every message.
 - A Claude goal ends with a stop clause: Claude Code may end it while the only work left waits on a person. The goal then shows as blocked. Resume it once you have answered.
-- The agent reports evidence. The user can confirm or reject it. A provider finishing a task does not verify the acceptance criteria. Scope changes suggested by the agent need approval.
+- The agent reports evidence. In Basic a finished goal with evidence for every criterion closes as **Done**, and you can still reject it. Scope changes suggested by the agent need approval.
 
 ## Checking a native start
 
@@ -47,7 +47,7 @@ Select the progress ring above the message box to see the goal title, status, ne
 
 The ring shows the percentage of the execution plan completed, including partial steps. Without a plan it uses the percentage of confirmed criteria. A verified goal shows **100%**. A red **?** marks a question. A red **!** means blocked work, a limit or a failed start. A clock marks inactivity, a purple eye marks review and a green check marks verification. A full plan can still need review. Open the progress ring to check verification.
 
-The criteria bar uses solid color for confirmed criteria and a lighter segment for evidence reported by the agent that still needs a check. The bar tracks criteria. The remaining work may take more or less time than the completed work. **3/3** can still need review. Only **Verified** means verification passed. An out-of-date goal or a goal without criteria has no bar.
+The criteria bar uses solid color for confirmed criteria and a lighter segment for evidence reported by the agent that still needs a check. The bar tracks criteria. The remaining work may take more or less time than the completed work. **3/3** can still need review. **Done** means closed on the agent’s evidence, **Verified** that every criterion was confirmed. An out-of-date goal or a goal without criteria has no bar.
 
 ### Execution steps and inactivity
 
@@ -148,7 +148,7 @@ Choose the level before creating a goal. Each goal retains that level. Old recor
 | Level           | Completion                                                                                                            |
 | --------------- | --------------------------------------------------------------------------------------------------------------------- |
 | Off             | The provider or user finishes the task. The UI labels this unverified.                                                |
-| Basic (default) | Each criterion needs confirmation or matching CI evidence.                                                            |
+| Basic (default) | Closes once the work is finished and every criterion has evidence or matching CI. You can reject. Story goals need confirmation. |
 | Independent     | A separate background Codex agent reviews the result. It needs a configured Codex provider, even for a Claude worker. |
 | Strict          | The independent check must pass and you must approve the result in the UI.                                            |
 

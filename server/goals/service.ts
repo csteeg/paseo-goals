@@ -612,7 +612,8 @@ export class Goals {
           return this.reply(undefined, mode, n, true, agentId, target !== null);
         }
         // A goal that closed by itself can still be rejected, as long as no newer goal took its place.
-        const reopen = a.kind === "reject" && g.state === "verified" && g.verification === "basic" && this.find(agentId)?.id === g.id;
+        const reopen =
+          a.kind === "reject" && g.state === "verified" && g.verification === "basic" && !g.story && this.find(agentId)?.id === g.id;
         requireGoal(
           (!terminal(g) || reopen || ((g.state === "verified" || g.state === "completed") && g.native && a.kind === "stop")) &&
             (matchesBinding(g, n) || (a.kind === "stop" && g.state === "conflict")),
@@ -735,6 +736,8 @@ export class Goals {
         );
         // Reserve before delivery. A restart, timeout or repeated click must never send a second answer.
         g.response = { question: g.question, answer: a.answer, delivery: "unknown" };
+        // The answer can start new work, so the old evidence may not close a waiting goal.
+        if (g.state === "review") for (const c of g.criteria) if (c.status === "reported") c.status = "open";
         g.requests = [...g.requests.slice(-63), requestId];
         requireGoal(await this.check(agentId, mode));
         await this.save(g);

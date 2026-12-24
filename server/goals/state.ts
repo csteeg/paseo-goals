@@ -159,8 +159,15 @@ export function recount(g: SavedGoal) {
   g.confirmed = g.criteria.filter((c) => c.status === "confirmed").length;
   // Basic closes on the agent's own evidence: nobody clicks through criteria. The user can still reject.
   // Story goals stay manual, C4 reads their state.
+  // Evidence on a dirty tree has no commit behind it and turns stale on the next read.
+  const anyCommit = g.scope.requiresCode === false && !g.scope.checkPr;
   const passed = (c: Criterion) =>
-    c.status === "confirmed" || (g.verification === "basic" && !g.story && c.source !== "ci" && c.status === "reported");
+    c.status === "confirmed" ||
+    (g.verification === "basic" &&
+      !g.story &&
+      c.source !== "ci" &&
+      c.status === "reported" &&
+      (anyCommit || (!!g.head && c.head === g.head)));
   const verified = g.total > 0 && g.criteria.every(passed) && !g.question && !g.pendingScope && !g.incoming && !g.stale && !g.pending;
   if (g.state === "verified" || g.state === "review" || g.state === "completed") {
     if (g.verification === "off" && !g.stale && !g.incoming && !g.pendingScope && !g.pending && !g.question) {

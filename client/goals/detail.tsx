@@ -445,7 +445,7 @@ function RecordView({
           busy={busy}
           canConfirm={canConfirm}
           writable={canEdit && goal.state !== "draft"}
-          rejectOnly={data.writable && goal.state === "verified" && goal.verification === "basic"}
+          rejectOnly={data.writable && !goal.story && goal.state === "verified" && goal.verification === "basic"}
         />
       ))}
       <Action c={c} label={history ? "Hide history" : "Show request and history"} icon="History" onPress={() => setHistory(!history)} />

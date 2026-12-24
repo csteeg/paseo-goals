@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { Goals, type GoalDeps } from "./service.ts";
 import { transcriptGoal } from "./provider-state.ts";
+import { createRecord, recount } from "./state.ts";
 import type { Host, Preferences } from "./ports.ts";
 import type { NativeCommand, NativeSnapshot } from "./provider.ts";
 import type { GoalAction, GoalDetail } from "../../shared/goals/model.ts";
@@ -28,7 +29,8 @@ async function setup(t: TestContext, provider: "claude" | "codex") {
   t.after(() => rm(folder, { recursive: true, force: true }));
   const prefs: Preferences = { goalMode: "smart" };
   const agent = { id: "test", provider, labels: {}, metadata: {}, workspaceId: "w", cwd: folder };
-  const host = { agents: { ref: () => ({ refresh: async () => ({ agent }) }) } } as unknown as Host;
+  const queue = { list: async () => ({ held: false, items: [] }) };
+  const host = { agents: { ref: () => ({ refresh: async () => ({ agent }), queue, send: async () => {} }) } } as unknown as Host;
   const native: NativeSnapshot = {
     state: "none",
     id: null,
@@ -254,4 +256,33 @@ test("the independent level does not close on the agent's evidence alone", async
   Object.assign(f.native, { state: "complete", ended: true });
   await f.idle();
   assert.equal((await f.read()).state, "review");
+});
+
+test("answering a question asks for new evidence before the goal closes", async (t) => {
+  const f = await setup(t, "codex");
+  const g = await f.apply(create);
+  await f.apply(evidence(g));
+  await f.apply({ kind: "step", step: "Deployed", question: "Also delete the old data?" });
+  f.native.state = "complete";
+  await f.idle();
+  assert.equal((await f.read()).state, "review");
+  const answered = await f.apply({ kind: "answer", answer: "Yes" });
+  assert.equal(answered.state, "review");
+  assert.equal(answered.criteria[0]!.status, "open");
+  assert.equal((await f.apply(evidence(answered))).state, "verified");
+});
+
+test("a code goal only closes on evidence tied to the current commit", () => {
+  const scope = { title: "T", objective: "O", constraints: "", criteria: ["C"], checkPr: false, requiresCode: true };
+  const n = { provider: "claude", workspaceId: "w", threadId: "s" } as NativeSnapshot;
+  const close = (head: string | null, evidenceHead: string | null) => {
+    const g = createRecord("a", n, scope, "O", null, new Date(0).toISOString());
+    g.criteria = [{ id: "c", text: "C", source: "user", status: "reported", note: "n", at: "", head: evidenceHead }];
+    Object.assign(g, { state: "review", verification: "basic", head });
+    recount(g);
+    return g.state;
+  };
+  assert.equal(close(null, null), "review");
+  assert.equal(close("b", "a"), "review");
+  assert.equal(close("b", "b"), "verified");
 });

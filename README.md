@@ -145,12 +145,12 @@ The interface and built-in instructions are in English. Requests, story content,
 
 Choose the level before creating a goal. Each goal retains that level. Old records use Basic. To run a new independent check, the host setting must still match the goal. The UI can request another check after an error.
 
-| Level           | Completion                                                                                                            |
-| --------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Off             | The provider or user finishes the task. The UI labels this unverified.                                                |
+| Level           | Completion                                                                                                                       |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Off             | The provider or user finishes the task. The UI labels this unverified.                                                           |
 | Basic (default) | Closes once the work is finished and every criterion has evidence or matching CI. You can reject. Story goals need confirmation. |
-| Independent     | A separate background Codex agent reviews the result. It needs a configured Codex provider, even for a Claude worker. |
-| Strict          | The independent check must pass and you must approve the result in the UI.                                            |
+| Independent     | A separate background Codex agent reviews the result. It needs a configured Codex provider, even for a Claude worker.            |
+| Strict          | The independent check must pass and you must approve the result in the UI.                                                       |
 
 The check runs on an idle, completed native goal, or after **Finish work** for locally tracked work. The verifier receives the recorded request, objective, constraints, criteria, current evidence and commit in a new session. It can read the working folder. This uses model tokens and shares those inputs with the configured provider. Enable only in trusted workspaces. The worker can supply the recorded request. Review it before relying on the result.
 

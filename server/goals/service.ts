@@ -795,7 +795,7 @@ export class Goals {
         if (g.native && !g.dispatched && g.state !== "conflict" && g.nativeId && sameGoal(g, n) && !n.ended) queue(g, { kind: "clear" });
         else {
           // Nothing is left at the provider after its own pause or once the goal ended.
-          const gone = n.ended || (g.manualPause && n.state === "none");
+          const gone = !g.dispatched && matchesBinding(g, n) && (n.ended || (g.manualPause && n.state === "none"));
           if (!terminal(g)) g.state = "stopped";
           g.native = false;
           g.nativeId = null;
@@ -986,30 +986,43 @@ export class Goals {
     if (!cmd || g.dispatched || n.busy || !matchesBinding(g, n) || this.pendingGeneration.get(g.agentId) !== g.generation) return;
     // The turn that was running ended the goal, so there is nothing left to pause, revise or clear.
     const moot =
-      sameGoal(g, n) &&
-      cmd.kind !== "create" &&
-      cmd.kind !== "resume" &&
-      (n.ended || (cmd.kind !== "clear" && n.state !== g.prior && (n.state === "complete" || n.state === "blocked")));
+      sameGoal(g, n) && cmd.kind !== "create" && cmd.kind !== "resume" && (n.ended || (cmd.kind !== "clear" && n.state === "complete"));
     if (moot) {
       this.pendingGeneration.delete(g.agentId);
       g.pending = null;
-      g.state = cmd.kind === "clear" && g.prior !== "verified" && g.prior !== "completed" ? "stopped" : g.prior;
       g.stale = g.sourceStale;
+      g.state = g.prior;
+      g.message = "The native goal ended before the change was sent.";
       if (cmd.kind === "clear") {
+        if (!terminal(g)) g.state = "stopped";
         g.native = false;
         g.nativeText = null;
         g.question = null;
-      } else observe(g, n);
-      g.message = "The native goal ended before the change was sent.";
+      } else if (cmd.kind === "revise") {
+        // The new version never reached the provider. Offer it as a new start.
+        g.state = "draft";
+        g.native = false;
+        g.nativeId = null;
+        g.nativeText = null;
+        g.message = "The native goal ended before the new version was sent. Start it again.";
+      } else {
+        const message = g.message;
+        observe(g, n);
+        g.message = message;
+      }
       await this.save(g);
       return;
     }
+    // A Claude goal that hit the block cap is still set, so it can still be paused or revised.
+    const capped = g.provider === "claude" && g.prior === "active" && n.state === "blocked" && !n.ended;
     const valid =
       (cmd.kind === "clear" || cmd.kind === "pause" || (!g.stale && !g.incoming && !g.pendingScope)) &&
       (cmd.kind === "create"
         ? n.state === "none" || !!n.ended
         : sameGoal(g, n) &&
-          (n.state === g.prior || (n.state === "complete" && (g.prior === "review" || g.prior === "verified" || g.prior === "completed"))));
+          (n.state === g.prior ||
+            capped ||
+            (n.state === "complete" && (g.prior === "review" || g.prior === "verified" || g.prior === "completed"))));
     if (!valid && cmd.kind === "create" && g.prior === "draft" && !occupied(n) && matchesBinding(g, n)) {
       this.pendingGeneration.delete(g.agentId);
       g.pending = null;
@@ -1029,6 +1042,8 @@ export class Goals {
     }
     const queuedMessage = g.message;
     g.dispatched = true;
+    // Remember the ended goal that is still on record, so it cannot confirm this start.
+    if (cmd.kind === "create") g.nativeId = n.ended ? n.id : null;
     if (cmd.kind === "create") g.message = "Waiting for the provider to confirm the native goal. Do not send /goal again.";
     const canWrite = async () => {
       const current = (await p.agents.ref(g.agentId).refresh())?.agent;

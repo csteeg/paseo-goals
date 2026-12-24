@@ -187,14 +187,16 @@ function objectiveText(value: string) {
 function argument(before: NativeSnapshot, command: NativeCommand) {
   if ("objective" in command) {
     const text = objectiveText(command.objective);
-    if (command.kind === "create" ? before.state !== "none" && !before.ended : before.state !== "active" || text === before.objective)
+    const running = before.state === "active" || (before.provider === "claude" && before.state === "blocked" && !before.ended);
+    if (command.kind === "create" ? before.state !== "none" && !before.ended : !running || text === before.objective)
       throw new Error(changed);
     return text;
   }
   if (!before.id || !before.objective || before.state === "unknown" || before.state === "unsupported" || before.state === "none")
     throw new Error(changed);
   if (command.kind === "clear") return "clear";
-  if (command.kind === "pause" && before.state === "active") return before.provider === "claude" ? "clear" : "pause";
+  const capped = before.provider === "claude" && before.state === "blocked" && !before.ended;
+  if (command.kind === "pause" && (before.state === "active" || capped)) return before.provider === "claude" ? "clear" : "pause";
   if (command.kind === "resume" && before.provider === "claude" && before.state === "blocked") return objectiveText(before.objective);
   if (command.kind === "resume" && before.provider === "codex" && (before.state === "paused" || before.state === "blocked"))
     return "resume";

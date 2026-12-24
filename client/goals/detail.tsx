@@ -102,7 +102,8 @@ function Evidence({
           </View>
         ) : (
           <View style={row}>
-            {criterion.status !== "confirmed" && (
+            {/* A rejected or outdated note is no evidence, so those need a new note. */}
+            {(criterion.status === "open" || criterion.status === "reported") && (
               <Action
                 c={c}
                 label="Confirm"

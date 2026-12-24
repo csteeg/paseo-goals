@@ -234,7 +234,7 @@ export function matchesBinding(g: SavedGoal, n: NativeSnapshot) {
 }
 /** Claude gives a running goal a new id after compaction, so there its objective identifies it. */
 export function sameGoal(g: SavedGoal, n: NativeSnapshot) {
-  return !!n.id && n.objective === g.nativeText && (g.provider === "claude" || n.id === g.nativeId);
+  return !!n.id && n.objective === g.nativeText && (n.id === g.nativeId || (g.provider === "claude" && !terminal(g)));
 }
 /** A goal the provider still holds. A finished Claude goal only survives in the transcript. */
 export const occupied = (n: NativeSnapshot) => !n.ended && !!(n.id || n.objective);
@@ -248,6 +248,12 @@ export function observe(g: SavedGoal, n: NativeSnapshot) {
   if (!g.native || g.state === "stopped" || g.state === "conflict") return;
   if (!matchesBinding(g, n)) {
     conflict(g, "The session changed. Check the native goal.");
+    return;
+  }
+  // The provider moved on from a finished goal. Release it, so it can never act on a newer run.
+  if (terminal(g) && n.state !== "unknown" && n.state !== "unsupported" && (n.ended || !sameGoal(g, n))) {
+    g.native = false;
+    g.nativeText = null;
     return;
   }
   if (g.pending?.kind === "create" && !g.dispatched && n.state === "unknown") return;
@@ -274,7 +280,12 @@ export function observe(g: SavedGoal, n: NativeSnapshot) {
           ? same && n.state === "paused"
           : op.kind === "resume"
             ? same && n.state === "active"
-            : "objective" in op && n.objective === op.objective && !!n.id && n.state !== "none";
+            : "objective" in op &&
+              n.objective === op.objective &&
+              !!n.id &&
+              n.state !== "none" &&
+              // The record of the goal that had ended before this start was sent.
+              !(op.kind === "create" && n.ended && n.id === g.nativeId);
     if (!confirmed) {
       g.message = "No confirmation from the provider yet. Check before taking another action.";
       g.stale = true;

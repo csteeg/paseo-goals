@@ -41,6 +41,7 @@ async function setup(t: TestContext, provider: "claude" | "codex") {
     workspaceId: "w",
   };
   const sent: NativeCommand["kind"][] = [];
+  const delivery = { confirmed: true };
   const deps: GoalDeps = {
     folder,
     settings: async () => prefs,
@@ -48,6 +49,8 @@ async function setup(t: TestContext, provider: "claude" | "codex") {
     read: async () => ({ ...native }),
     change: async (_host, _agent, _before, command) => {
       sent.push(command.kind);
+      if (!delivery.confirmed) return { ...native, state: "unknown" };
+      if (command.kind === "pause") Object.assign(native, { id: null, objective: null, state: "none" });
       if ("objective" in command) Object.assign(native, { id: randomUUID(), objective: command.objective, state: "active", ended: false });
       return { ...native };
     },
@@ -66,7 +69,9 @@ async function setup(t: TestContext, provider: "claude" | "codex") {
   }
   const read = async () => (last = (await goals.read(host, "test")).goal!);
   const idle = () => goals.afterTurn(host, "test", true);
-  return { apply, read, idle, native, sent };
+  const use = (goal: GoalDetail) => (last = goal);
+  const get = async (id: string) => (await goals.read(host, "test", id)).goal!;
+  return { apply, read, idle, use, get, native, sent, delivery, prefs };
 }
 
 test("a Claude goal keeps its binding when compaction gives it a new id", async (t) => {
@@ -74,7 +79,7 @@ test("a Claude goal keeps its binding when compaction gives it a new id", async 
   await f.apply(create);
   f.native.id = randomUUID();
   assert.equal((await f.read()).state, "active");
-  assert.equal((await f.apply({ kind: "pause" })).state, "pending");
+  assert.equal((await f.apply({ kind: "pause" })).state, "paused");
   assert.deepEqual(f.sent, ["create", "pause"]);
 });
 
@@ -130,4 +135,65 @@ test("a met or impossible Claude goal reads as ended, a capped one does not", ()
   assert.equal(read(line({}), cap)?.ended, undefined);
   // A new start marker after compaction is a running goal again.
   assert.equal(read(line({}), line({ sentinel: true }))?.ended, undefined);
+});
+
+test("stopping an old finished goal never clears a newer run with the same objective", async (t) => {
+  const f = await setup(t, "claude");
+  f.prefs.verification = "off";
+  await f.apply(create);
+  Object.assign(f.native, { state: "complete", ended: true });
+  await f.idle();
+  const old = await f.read();
+  assert.equal(old.state, "completed");
+  const newer = await f.apply(create);
+  f.use(await f.get(old.id));
+  // Refused or applied locally, either way the newer run is left alone.
+  await f.apply({ kind: "stop" }).catch(() => {});
+  assert.deepEqual(f.sent, ["create", "create"]);
+  assert.equal((await f.get(newer.id)).state, "active");
+});
+
+test("a revision that the goal ended before is kept as a draft, not shown as completed", async (t) => {
+  const f = await setup(t, "claude");
+  f.prefs.verification = "off";
+  const g = await f.apply(create);
+  f.native.busy = true;
+  await f.apply({ kind: "revise", reason: "More", scope: { ...g.scope, objective: "Deploy and verify" } });
+  Object.assign(f.native, { state: "complete", ended: true, busy: false });
+  await f.idle();
+  assert.equal((await f.read()).state, "draft");
+  assert.deepEqual(f.sent, ["create"]);
+});
+
+test("a pause queued before the block cap still pauses the goal", async (t) => {
+  const f = await setup(t, "claude");
+  await f.apply(create);
+  f.native.busy = true;
+  await f.apply({ kind: "pause" });
+  Object.assign(f.native, { state: "blocked", busy: false });
+  await f.idle();
+  assert.equal((await f.read()).state, "paused");
+  assert.deepEqual(f.sent, ["create", "pause"]);
+});
+
+test("stop does not claim Stopped while a sent /goal may still arrive", async (t) => {
+  const f = await setup(t, "claude");
+  await f.apply(create);
+  await f.apply({ kind: "pause" });
+  await f.read();
+  f.delivery.confirmed = false;
+  await f.apply({ kind: "resume" });
+  assert.notEqual((await f.apply({ kind: "stop" })).message, "Stopped.");
+});
+
+test("an unconfirmed start is not confirmed by the previous, ended goal", async (t) => {
+  const f = await setup(t, "claude");
+  await f.apply(create);
+  Object.assign(f.native, { state: "complete", ended: true });
+  await f.idle();
+  await f.read();
+  await f.apply({ kind: "stop" });
+  f.delivery.confirmed = false;
+  await f.apply(create);
+  assert.equal((await f.read()).state, "pending");
 });

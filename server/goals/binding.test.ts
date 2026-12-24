@@ -197,3 +197,26 @@ test("an unconfirmed start is not confirmed by the previous, ended goal", async 
   await f.apply(create);
   assert.equal((await f.read()).state, "pending");
 });
+
+test("a Codex goal that blocks before a queued pause shows as blocked, not as a conflict", async (t) => {
+  const f = await setup(t, "codex");
+  await f.apply(create);
+  f.native.busy = true;
+  await f.apply({ kind: "pause" });
+  Object.assign(f.native, { state: "blocked", busy: false });
+  await f.idle();
+  assert.equal((await f.read()).state, "blocked");
+  assert.deepEqual(f.sent, ["create"]);
+});
+
+test("a dropped Codex revision says to clear the finished goal first", async (t) => {
+  const f = await setup(t, "codex");
+  const g = await f.apply(create);
+  f.native.busy = true;
+  await f.apply({ kind: "revise", reason: "More", scope: { ...g.scope, objective: "Deploy and verify" } });
+  Object.assign(f.native, { state: "complete", busy: false });
+  await f.idle();
+  const draft = await f.read();
+  assert.equal(draft.state, "draft");
+  assert.match(draft.message, /\/goal clear/);
+});

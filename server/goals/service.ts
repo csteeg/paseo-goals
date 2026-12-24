@@ -985,8 +985,12 @@ export class Goals {
     const cmd = g.pending;
     if (!cmd || g.dispatched || n.busy || !matchesBinding(g, n) || this.pendingGeneration.get(g.agentId) !== g.generation) return;
     // The turn that was running ended the goal, so there is nothing left to pause, revise or clear.
+    const blocked = g.prior === "active" && n.state === "blocked" && !n.ended;
     const moot =
-      sameGoal(g, n) && cmd.kind !== "create" && cmd.kind !== "resume" && (n.ended || (cmd.kind !== "clear" && n.state === "complete"));
+      sameGoal(g, n) &&
+      cmd.kind !== "create" &&
+      cmd.kind !== "resume" &&
+      (n.ended || (cmd.kind !== "clear" && (n.state === "complete" || (blocked && g.provider === "codex"))));
     if (moot) {
       this.pendingGeneration.delete(g.agentId);
       g.pending = null;
@@ -1004,7 +1008,10 @@ export class Goals {
         g.native = false;
         g.nativeId = null;
         g.nativeText = null;
-        g.message = "The native goal ended before the new version was sent. Start it again.";
+        // Codex keeps a finished goal until it is cleared, and refuses a new one next to it.
+        g.message = n.ended
+          ? "The native goal ended before the new version was sent. Start it again."
+          : "The native goal ended before the new version was sent. Run /goal clear in the chat, then start it again.";
       } else {
         const message = g.message;
         observe(g, n);
@@ -1013,15 +1020,14 @@ export class Goals {
       await this.save(g);
       return;
     }
-    // A Claude goal that hit the block cap is still set, so it can still be paused or revised.
-    const capped = g.provider === "claude" && g.prior === "active" && n.state === "blocked" && !n.ended;
+    // A blocked goal is still set. Codex takes a clear for it, a Claude goal at the block cap any change.
     const valid =
       (cmd.kind === "clear" || cmd.kind === "pause" || (!g.stale && !g.incoming && !g.pendingScope)) &&
       (cmd.kind === "create"
         ? n.state === "none" || !!n.ended
         : sameGoal(g, n) &&
           (n.state === g.prior ||
-            capped ||
+            blocked ||
             (n.state === "complete" && (g.prior === "review" || g.prior === "verified" || g.prior === "completed"))));
     if (!valid && cmd.kind === "create" && g.prior === "draft" && !occupied(n) && matchesBinding(g, n)) {
       this.pendingGeneration.delete(g.agentId);

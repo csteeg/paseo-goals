@@ -22,9 +22,22 @@ import { ModePicker } from "./mode.tsx";
 
 const date = (at: string) => new Date(at).toLocaleString("en-GB");
 const duration = (seconds: number) => (seconds < 60 ? Math.floor(seconds) + " s" : Math.floor(seconds / 60) + " min");
-const status = { open: "Open", reported: "Reported by agent", confirmed: "Confirmed", failed: "Failed", stale: "Recheck" };
+const status = { open: "Open", reported: "Reported by agent, not checked yet", confirmed: "Confirmed", failed: "Failed", stale: "Recheck" };
 const origin = { story: "Story", user: "Request", ci: "CI" };
 const actor = { user: "User", agent: "Agent", provider: "Provider" };
+const checkedBy: Record<Detail["verification"], string> = {
+  off: "Nobody has to check these: the goal completes when the agent finishes. You can still confirm or reject one.",
+  basic: "You check these. The agent only reports what it did and cannot confirm its own work.",
+  independent: "A separate Codex agent checks these after the work is finished. You can also confirm or reject one yourself.",
+  strict: "A separate Codex agent checks these after the work is finished. Then you approve the result.",
+};
+const removeIcons: Record<ReturnType<typeof goalControls>["removeLabel"], string> = {
+  "Clear native goal": "Eraser",
+  "Delete history": "Trash2",
+  "Dismiss proposal": "X",
+  "Unlink locally": "Unlink",
+  Stop: "Square",
+};
 
 function Evidence({
   c,
@@ -75,14 +88,21 @@ function Evidence({
           <View style={{ gap: 8 }}>
             <Field c={c} label="What did you check?" value={note} set={setNote} multi max={600} />
             <View style={row}>
-              <Action c={c} label="Confirm" primary disabled={busy || !canConfirm || !note.trim()} onPress={() => void send("confirm")} />
-              <Action c={c} label="Reject" danger disabled={busy || !note.trim()} onPress={() => void send("reject")} />
-              <Action c={c} label="Cancel" disabled={busy} onPress={() => setEdit(false)} />
+              <Action
+                c={c}
+                label="Confirm"
+                icon="Check"
+                primary
+                disabled={busy || !canConfirm || !note.trim()}
+                onPress={() => void send("confirm")}
+              />
+              <Action c={c} label="Reject" icon="X" danger disabled={busy || !note.trim()} onPress={() => void send("reject")} />
+              <Action c={c} label="Cancel" icon="Undo2" disabled={busy} onPress={() => setEdit(false)} />
             </View>
           </View>
         ) : (
           <View style={row}>
-            <Action c={c} label="Review" disabled={busy} onPress={() => setEdit(true)} />
+            <Action c={c} label="Check it yourself" icon="ClipboardCheck" disabled={busy} onPress={() => setEdit(true)} />
           </View>
         ))}
     </View>
@@ -101,7 +121,13 @@ function ScopeChanges({ goal, c, busy, submit, writable }: { goal: Detail; writa
             {criteriaDiff(story, goal.incoming).join("\n") || "The order of the criteria has changed."}
           </Text>
           {writable && goal.state !== "limited" && (
-            <Action c={c} label="Use updated story criteria" disabled={busy} onPress={() => void submit({ kind: "acceptSource" })} />
+            <Action
+              c={c}
+              label="Use updated story criteria"
+              icon="Check"
+              disabled={busy}
+              onPress={() => void submit({ kind: "acceptSource" })}
+            />
           )}
         </>
       )}
@@ -114,9 +140,9 @@ function ScopeChanges({ goal, c, busy, submit, writable }: { goal: Detail; writa
           {writable && (
             <View style={row}>
               {canRevise(goal) && (
-                <Action c={c} label="Accept changes" disabled={busy} onPress={() => void submit({ kind: "acceptRevision" })} />
+                <Action c={c} label="Accept changes" icon="Check" disabled={busy} onPress={() => void submit({ kind: "acceptRevision" })} />
               )}
-              <Action c={c} label="Decline" disabled={busy} onPress={() => void submit({ kind: "dismissRevision" })} />
+              <Action c={c} label="Decline" icon="X" disabled={busy} onPress={() => void submit({ kind: "dismissRevision" })} />
             </View>
           )}
         </>
@@ -188,8 +214,17 @@ function RecordView({
   const result = completion(goal);
   const blocked = goal.plan.find((item) => item.status === "blocked");
   const canConfirm = !goal.stale && (goal.scope.requiresCode === false || !!goal.head);
-  const command = (label: string, action: GoalAction, primary = false) => (
-    <Action c={c} label={label} primary={primary} disabled={busy} onPress={() => void submit(action)} />
+  // Only the independent levels run a check of their own. The others just reread the commit and PR.
+  const independent = goal.verification === "independent" || goal.verification === "strict";
+  const verifyLabel = !independent
+    ? goal.scope.requiresCode === false
+      ? "Recheck"
+      : "Recheck code"
+    : goal.state === "review"
+      ? "Verify independently"
+      : "Verify";
+  const command = (label: string, icon: string, action: GoalAction, primary = false) => (
+    <Action c={c} label={label} icon={icon} primary={primary} disabled={busy} onPress={() => void submit(action)} />
   );
   return (
     <>
@@ -236,10 +271,11 @@ function RecordView({
             {actions.start &&
               command(
                 data.nativeCanQueue ? "Start when idle" : goal.nativeStart === "failed" ? "Retry native start" : "Start proposed goal",
+                "Play",
                 { kind: "start" },
                 true,
               )}
-            {canEdit && <Action c={c} label="Revise" disabled={busy} onPress={edit} />}
+            {canEdit && <Action c={c} label="Revise" icon="Pencil" disabled={busy} onPress={edit} />}
           </View>
         </View>
       ) : (
@@ -309,7 +345,7 @@ function RecordView({
               writable &&
               goal.state === "review" &&
               canConfirm &&
-              command("Approve and finish", { kind: "approveVerification" }, true)}
+              command("Approve and finish", "ShieldCheck", { kind: "approveVerification" }, true)}
           </>
         )}
       </View>
@@ -317,23 +353,22 @@ function RecordView({
         <Text style={muted}>Pausing stops the current Claude run. Resuming starts the same goal again.</Text>
       )}
       <View style={row}>
-        {actions.pause && command("Pause", { kind: "pause" })}
-        {actions.resume && !goal.pendingScope && !goal.incoming && command("Resume", { kind: "resume" }, true)}
+        {actions.pause && command("Pause", "Pause", { kind: "pause" })}
+        {actions.resume && !goal.pendingScope && !goal.incoming && command("Resume", "Play", { kind: "resume" }, true)}
         {canEdit && (goal.state !== "draft" || goal.stale) && canRevise(goal) && (
-          <Action c={c} label="Revise" disabled={busy} onPress={edit} />
+          <Action c={c} label="Revise" icon="Pencil" disabled={busy} onPress={edit} />
         )}
         {actions.verify &&
           (goal.state !== "draft" || goal.stale) &&
           goal.audit?.state !== "running" &&
           goal.audit?.state !== "passed" &&
-          command(goal.state === "review" && ["independent", "strict"].includes(goal.verification) ? "Verify independently" : "Verify", {
-            kind: "verify",
-          })}
-        {writable && !goal.native && goal.state === "active" && !goal.question && command("Finish work", { kind: "finish" })}
+          command(verifyLabel, independent ? "ShieldCheck" : "RefreshCw", { kind: "verify" })}
+        {writable && !goal.native && goal.state === "active" && !goal.question && command("Finish work", "Flag", { kind: "finish" })}
         {actions.remove && !confirm && (
           <Action
             c={c}
             label={actions.removeLabel}
+            icon={removeIcons[actions.removeLabel]}
             danger
             disabled={busy}
             onPress={() => setConfirm({ action: actions.deleteHistory ? "delete" : "stop", revision: goal.revision })}
@@ -347,6 +382,7 @@ function RecordView({
             <Action
               c={c}
               label="Confirm"
+              icon="Check"
               danger
               disabled={busy}
               onPress={() =>
@@ -355,11 +391,12 @@ function RecordView({
                 })
               }
             />
-            <Action c={c} label="Cancel" disabled={busy} onPress={() => setConfirm(null)} />
+            <Action c={c} label="Cancel" icon="Undo2" disabled={busy} onPress={() => setConfirm(null)} />
           </View>
         </View>
       )}
       <Text style={heading}>Acceptance criteria</Text>
+      {!!goal.criteria.length && <Text style={muted}>{checkedBy[goal.verification]}</Text>}
       {!!goal.head && (
         <Text selectable style={muted}>
           Commit {goal.head}
@@ -371,7 +408,9 @@ function RecordView({
         </Text>
       )}
       {actions.verify && goal.scope.requiresCode !== false && !goal.head && goal.state !== "draft" && goal.id !== "observed" && (
-        <Text style={{ color: c.foregroundMuted }}>Commit your changes and make sure the working tree is clean. Then select Verify.</Text>
+        <Text style={{ color: c.foregroundMuted }}>
+          Commit your changes and make sure the working tree is clean. Then select {verifyLabel}.
+        </Text>
       )}
       {!goal.criteria.length && <Text style={muted}>Add at least one criterion so Paseo Goals can verify this goal.</Text>}
       {goal.criteria.map((item) => (
@@ -385,7 +424,7 @@ function RecordView({
           writable={canEdit && goal.state !== "draft"}
         />
       ))}
-      <Action c={c} label={history ? "Hide history" : "Show request and history"} onPress={() => setHistory(!history)} />
+      <Action c={c} label={history ? "Hide history" : "Show request and history"} icon="History" onPress={() => setHistory(!history)} />
       {history && (
         <View style={{ gap: 8 }}>
           <Text style={heading}>Original request</Text>
@@ -464,7 +503,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
   if (mode === "off") return <Text style={{ color: c.foregroundMuted }}>Goals is off on this host.</Text>;
   if (!data)
     return details.isError ? (
-      <Action c={c} label="Could not load goal · Retry" onPress={() => void refresh()} />
+      <Action c={c} label="Could not load goal · Retry" icon="RefreshCw" onPress={() => void refresh()} />
     ) : (
       <Text style={{ color: c.foregroundMuted }}>Loading goal…</Text>
     );
@@ -509,7 +548,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
     <View style={{ gap: 12 }}>
       {openAgent && (
         <View style={row}>
-          <Action c={c} label="Open session" onPress={() => openAgent({ agentId, serverId: hostId })} />
+          <Action c={c} label="Open session" icon="ExternalLink" onPress={() => openAgent({ agentId, serverId: hostId })} />
         </View>
       )}
       {live && stalled.has(live.id) && (
@@ -550,6 +589,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
               <Action
                 c={c}
                 label={details.isFetching ? "Checking…" : "Check native status"}
+                icon="RefreshCw"
                 disabled={busy || details.isFetching}
                 onPress={() => void refresh()}
               />
@@ -580,11 +620,12 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
             <Action
               c={c}
               label={waiting ? "Asking agent…" : "Suggest with AI"}
+              icon="Sparkles"
               primary
               disabled={controls.busy || waiting}
               onPress={() => void submit({ kind: "suggest" })}
             />
-            <Action c={c} label="New goal" disabled={controls.busy || waiting} onPress={() => setEditor("new")} />
+            <Action c={c} label="New goal" icon="Plus" disabled={controls.busy || waiting} onPress={() => setEditor("new")} />
           </View>
           <Text style={{ color: c.foregroundMuted, fontSize: 13, lineHeight: 18 }} accessibilityLiveRegion="polite">
             {waiting
@@ -612,6 +653,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
           <Action
             c={c}
             label={details.isFetching ? "Refreshing…" : checkNative ? "Check native status" : "Refresh"}
+            icon="RefreshCw"
             disabled={busy || details.isFetching}
             onPress={() => void refresh()}
           />

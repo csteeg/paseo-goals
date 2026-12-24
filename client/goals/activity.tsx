@@ -68,6 +68,7 @@ export function Question({
                       key={value}
                       c={c}
                       label={value}
+                      icon="MessageSquare"
                       primary={goal.recommendation === value}
                       disabled={busy}
                       onPress={() => send(value)}
@@ -78,7 +79,7 @@ export function Question({
             )}
             <Field c={c} label="Your answer" value={answer} set={set} max={600} multi />
             <View style={row}>
-              <Action c={c} label="Send answer" primary disabled={busy || !answer.trim()} onPress={() => send(answer)} />
+              <Action c={c} label="Send answer" icon="Send" primary disabled={busy || !answer.trim()} onPress={() => send(answer)} />
             </View>
           </>
         )

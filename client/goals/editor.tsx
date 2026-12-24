@@ -84,12 +84,15 @@ export function GoalEditor({
             <Action
               c={c}
               label={"Remove criterion " + (i + 1)}
+              icon="Trash2"
               onPress={() => change({ criteria: scope.criteria.filter((_, index) => index !== i) })}
             />
           </View>
         </View>
       ))}
-      {scope.criteria.length < 30 && <Action c={c} label="Add criterion" onPress={() => change({ criteria: [...scope.criteria, ""] })} />}
+      {scope.criteria.length < 30 && (
+        <Action c={c} label="Add criterion" icon="Plus" onPress={() => change({ criteria: [...scope.criteria, ""] })} />
+      )}
 
       {linked && check("checkPr", "Require all checks on the linked PR to pass")}
       {check("requiresCode", "Tie evidence to a clean Git commit")}
@@ -120,12 +123,15 @@ export function GoalEditor({
         <Action
           c={c}
           primary
+          icon={before || (propose && !canQueue) ? "Save" : canQueue || native ? "Play" : "Target"}
           label={before ? "Save changes" : canQueue ? "Start when idle" : propose ? "Save proposal" : native ? "Start goal" : "Track goal"}
           onPress={() => void save(!!propose && !canQueue)}
           disabled={changed || busy || !parsed.success || (!!before && (!reason.trim() || !diff.length))}
         />
-        {!before && canQueue && <Action c={c} label="Save proposal" onPress={() => void save(true)} disabled={busy || !parsed.success} />}
-        <Action c={c} label="Cancel" onPress={cancel} disabled={busy} />
+        {!before && canQueue && (
+          <Action c={c} label="Save proposal" icon="Save" onPress={() => void save(true)} disabled={busy || !parsed.success} />
+        )}
+        <Action c={c} label="Cancel" icon="Undo2" onPress={cancel} disabled={busy} />
       </View>
     </View>
   );

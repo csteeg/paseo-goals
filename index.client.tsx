@@ -135,9 +135,9 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
   const questions = [...actions.values()].filter((a) => a.kind === "question").length;
   const blockers = [...actions.values()].filter((a) => a.kind === "blocked").length + blockedPrs;
   const buttons = [
-    ["open", "Open"],
-    ["attention", "Needs attention (" + (actions.size + blockedPrs) + ")"],
-    ["all", "All"],
+    ["open", "Open", "CircleDot"],
+    ["attention", "Needs attention (" + (actions.size + blockedPrs) + ")", "Bell"],
+    ["all", "All", "List"],
   ] as const;
   if (settings.status !== "ready" || settings.values.goalMode === "off")
     return <Text style={{ color: c.foreground, padding: 16 }}>Enable Goals in the host settings.</Text>;
@@ -148,8 +148,13 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
     >
       {current ? (
         <View style={{ gap: 14 }}>
-          <Pressable onPress={() => select(null)} accessibilityRole="button">
-            <Text style={{ color: c.accent, paddingVertical: 8 }}>← All goals</Text>
+          <Pressable
+            onPress={() => select(null)}
+            accessibilityRole="button"
+            style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 8 }}
+          >
+            <Icon name="ArrowLeft" size={14} color={c.accent} />
+            <Text style={{ color: c.accent }}>All goals</Text>
           </Pressable>
           <GoalPanel
             key={current.id}
@@ -168,13 +173,16 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
             Goals
           </Text>
           <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-            {buttons.map(([key, label]) => (
+            {buttons.map(([key, label, icon]) => (
               <Pressable
                 key={key}
                 accessibilityRole="button"
                 accessibilityState={{ selected: filter === key }}
                 onPress={() => setFilter(key)}
                 style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
                   padding: 10,
                   borderRadius: 18,
                   borderWidth: 1,
@@ -182,6 +190,7 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
                   backgroundColor: filter === key ? c.surface2 : c.surface0,
                 }}
               >
+                <Icon name={icon} size={14} color={c.foreground} />
                 <Text style={{ color: c.foreground }}>{label}</Text>
               </Pressable>
             ))}

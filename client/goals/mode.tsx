@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text, View } from "react-native";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import type { GoalMode } from "../../shared/goals/model.ts";
@@ -86,6 +87,7 @@ export function ModePicker(props: Props) {
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
           <Text style={{ color: c.foregroundMuted, fontSize: 12, flex: 1 }}>{host ? "Mode for this session" : "Mode on this host"}</Text>
+          <Icon name={open ? "ChevronUp" : "ChevronDown"} size={14} color={c.accent} />
           <Text style={{ color: c.accent, fontSize: 13, fontWeight: "600" }}>{open ? "Close" : "Change"}</Text>
         </View>
         {!open && (

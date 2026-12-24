@@ -1,4 +1,4 @@
-import { TextInput } from "@getpaseo/plugin/client/ui";
+import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text, View } from "react-native";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 type Palette = PluginSurfaceProps["theme"]["colors"];
@@ -9,6 +9,7 @@ export type Controls = { c: Palette; busy: boolean; submit: (action: GoalAction)
 export function Action({
   c,
   label,
+  icon,
   onPress,
   disabled,
   danger = false,
@@ -16,11 +17,14 @@ export function Action({
 }: {
   c: Palette;
   label: string;
+  /** Lucide icon name. */
+  icon: string;
   onPress: () => void;
   disabled?: boolean;
   danger?: boolean;
   primary?: boolean;
 }) {
+  const color = danger ? c.statusDanger : primary ? c.accentForeground : c.foreground;
   return (
     <Pressable
       accessibilityRole="button"
@@ -36,12 +40,14 @@ export function Action({
         paddingHorizontal: 12,
         paddingVertical: 8,
         backgroundColor: primary ? c.accent : c.surface1,
+        flexDirection: "row",
+        alignItems: "center",
         justifyContent: "center",
+        gap: 6,
       })}
     >
-      <Text style={{ fontWeight: "600", color: danger ? c.statusDanger : primary ? c.accentForeground : c.foreground, fontSize: 13 }}>
-        {label}
-      </Text>
+      <Icon name={icon} size={14} color={color} />
+      <Text style={{ fontWeight: "600", color, fontSize: 13 }}>{label}</Text>
     </Pressable>
   );
 }

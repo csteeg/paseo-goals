@@ -102,7 +102,20 @@ function Evidence({
           </View>
         ) : (
           <View style={row}>
-            <Action c={c} label="Check it yourself" icon="ClipboardCheck" disabled={busy} onPress={() => setEdit(true)} />
+            {criterion.status !== "confirmed" && (
+              <Action
+                c={c}
+                label="Confirm"
+                icon="Check"
+                primary={criterion.status === "reported"}
+                disabled={busy || !canConfirm}
+                // Confirming replaces the note, so keep what the agent reported as the evidence.
+                onPress={() =>
+                  void submit({ kind: "confirm", criterionId: criterion.id, note: criterion.note || "Confirmed by the user." })
+                }
+              />
+            )}
+            <Action c={c} label="Add note or reject" icon="ClipboardCheck" disabled={busy} onPress={() => setEdit(true)} />
           </View>
         ))}
     </View>

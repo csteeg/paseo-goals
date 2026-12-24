@@ -21,6 +21,8 @@ import {
   GoalError,
   matchesBinding,
   nativeObjective,
+  occupied,
+  sameGoal,
   nativeView,
   observe,
   queue,
@@ -359,7 +361,7 @@ export class Goals {
       ? "Damaged goal record. Check goals-v1 and restart the plugin. New goals are blocked."
       : (n.reason ?? "");
     let detail = g ? { ...goalDetail.parse(g), ...nativeView(g) } : null;
-    if (!g && n.objective && n.id && !sensitive(n.objective)) {
+    if (!g && n.objective && n.id && !n.ended && !sensitive(n.objective)) {
       const text = n.objective.slice(0, 1800);
       const preview = createRecord(
         agentId,
@@ -388,7 +390,7 @@ export class Goals {
         detail.timeline = [];
       }
     }
-    if (g?.state === "draft" && nativeProvider(n) && (n.id || n.objective))
+    if (g?.state === "draft" && nativeProvider(n) && occupied(n))
       message = "A native goal already exists. Review it in the original chat before starting this draft.";
     if (mode === "monitor") message = message || "Read-only mode. Check the host settings and session.";
     return {
@@ -405,7 +407,7 @@ export class Goals {
         !!n.threadId &&
         n.state !== "unknown" &&
         n.state !== "unsupported" &&
-        (g?.state !== "draft" || n.state === "none"),
+        (g?.state !== "draft" || n.state === "none" || !!n.ended),
     };
   }
   private async authorizeTool(p: Paseo, agentId: string, via: { nonce: string; mode: GoalMode }, saved?: SavedGoal) {
@@ -511,10 +513,7 @@ export class Goals {
         "Open the original chat to review the last goal.",
       );
     if (previous?.requestId === requestId) return this.reply(goal, mode, n, true, agentId, target !== null);
-    requireGoal(
-      !this.repo.incomplete && (!goal || (terminal(goal) && !goal.native)) && !n.id && !n.objective,
-      "Review the existing goal first.",
-    );
+    requireGoal(!this.repo.incomplete && (!goal || (terminal(goal) && !goal.native)) && !occupied(n), "Review the existing goal first.");
     requireGoal(!n.busy && previous?.status !== "waiting", "Wait for the current turn to finish.");
     const ref = p.agents.ref(agentId);
     const queue = await bounded(ref.queue.list({ timeout: 3000 }));
@@ -522,8 +521,7 @@ export class Goals {
     const current = await this.context(p, agentId);
     requireGoal(
       !current.n.busy &&
-        !current.n.id &&
-        !current.n.objective &&
+        !occupied(current.n) &&
         current.n.threadId === n.threadId &&
         current.n.provider === n.provider &&
         current.n.workspaceId === n.workspaceId &&
@@ -591,7 +589,7 @@ export class Goals {
         requireGoal(!this.repo.incomplete, "Damaged goal record. Check goals-v1 and restart the plugin.");
         const current = this.find(agentId);
         requireGoal(!id && revision === 0 && (!current || terminal(current)), "This session already has an open goal.");
-        requireGoal(!n.id && !n.objective, "This session already has a native goal.");
+        requireGoal(!occupied(n), "This session already has a native goal.");
         requireGoal(
           !nativeProvider(n) || !!n.threadId,
           n.reason ?? "Native session ID unavailable. No goal started. Refresh after this turn and try again.",
@@ -635,13 +633,13 @@ export class Goals {
           creating || ["verify", "approveVerification", "start", "finish", "acceptSource", "confirm", "resume"].includes(a.kind),
         );
       if (g.native && (n.state === "unknown" || n.state === "unsupported")) observe(g, n);
-      const canNative = nativeProvider(n) && n.state === "none" && !!n.threadId;
+      const canNative = nativeProvider(n) && (n.state === "none" || !!n.ended) && !!n.threadId;
       if (a.kind === "start" || a.kind === "create") {
         requireGoal(
           g.state === "draft" && !g.incoming && !g.pendingScope && !g.stale && g.total > 0,
           "Review the requirements and add at least one criterion first.",
         );
-        requireGoal(!n.id && !n.objective);
+        requireGoal(!occupied(n));
         // A start request can wait for a positive empty snapshot. A proposal never enters this queue.
         if (canNative || canWaitForNative(n)) {
           g.native = true;
@@ -729,10 +727,8 @@ export class Goals {
             current.target === target &&
             (!g.story || same(g.story, this.deps.sources?.resolve(target))) &&
             (g.native
-              ? current.n.id === g.nativeId &&
-                current.n.objective === g.nativeText &&
-                current.n.state === (g.state === "review" ? "complete" : g.state)
-              : !current.n.id && !current.n.objective && current.n.state !== "unknown"),
+              ? sameGoal(g, current.n) && current.n.state === (g.state === "review" ? "complete" : g.state)
+              : !occupied(current.n) && current.n.state !== "unknown"),
           "The original session changed.",
         );
         // Reserve before delivery. A restart, timeout or repeated click must never send a second answer.
@@ -789,21 +785,22 @@ export class Goals {
           queue(g, g.provider === "claude" && g.manualPause ? { kind: "create", objective: g.nativeText! } : { kind: "resume" });
         else g.state = "active";
       } else if (a.kind === "stop") {
-        if ((g.state === "verified" || g.state === "completed") && g.native && g.nativeId !== n.id)
+        if ((g.state === "verified" || g.state === "completed") && g.native && !sameGoal(g, n))
           requireGoal(false, "The native goal changed. Check the session.");
         if (g.pending && !g.dispatched) {
           this.pendingGeneration.delete(agentId);
           g.state = g.prior;
           g.pending = null;
         }
-        if (g.native && !g.dispatched && g.state !== "conflict" && g.nativeId && g.nativeId === n.id && g.nativeText === n.objective)
-          queue(g, { kind: "clear" });
+        if (g.native && !g.dispatched && g.state !== "conflict" && g.nativeId && sameGoal(g, n) && !n.ended) queue(g, { kind: "clear" });
         else {
-          g.state = "stopped";
+          // Nothing is left at the provider after its own pause or once the goal ended.
+          const gone = n.ended || (g.manualPause && n.state === "none");
+          if (!terminal(g)) g.state = "stopped";
           g.native = false;
           g.nativeId = null;
           g.nativeText = null;
-          g.message = "Paseo Goals is no longer tracking this goal. Check the provider separately.";
+          g.message = gone ? "Stopped." : "Paseo Goals is no longer tracking this goal. Check the provider separately.";
           g.pending = null;
           g.question = null;
         }
@@ -830,7 +827,7 @@ export class Goals {
   private async schedule(p: Paseo, g: SavedGoal, cwd: string, n: NativeSnapshot, mode: GoalMode, explicit = false) {
     if (!ready(g) || n.busy || !matchesBinding(g, n) || g.audit?.state === "passed" || this.jobs.has(g.id)) return;
     if (g.native && n.state !== "complete") return;
-    if (!g.native && (n.id || n.objective || (n.state === "unknown" && g.scope.requiresCode !== false))) return;
+    if (!g.native && (occupied(n) || (n.state === "unknown" && g.scope.requiresCode !== false))) return;
     const settings = await this.deps.settings();
     if (settings.verification !== g.verification) {
       if (explicit) {
@@ -901,7 +898,7 @@ export class Goals {
         settings.verification !== g.verification ||
         !context ||
         context.n.busy ||
-        (!g.native && (!!context.n.id || !!context.n.objective || context.n.state === "unknown")) ||
+        (!g.native && (occupied(context.n) || context.n.state === "unknown")) ||
         context.cwd !== cwd ||
         g.target !== context.target ||
         !matchesBinding(g, context.n) ||
@@ -966,7 +963,7 @@ export class Goals {
       g.target !== target ||
       !matchesBinding(g, n) ||
       n.busy ||
-      (!g.native && (!!n.id || !!n.objective || n.state === "unknown")) ||
+      (!g.native && (occupied(n) || n.state === "unknown")) ||
       audit.state !== "failed" ||
       audit.fingerprint !== fingerprint(g) ||
       !(await this.check(g.agentId, mode))
@@ -987,14 +984,33 @@ export class Goals {
   private async dispatch(p: Paseo, g: SavedGoal, n: NativeSnapshot, mode: GoalMode) {
     const cmd = g.pending;
     if (!cmd || g.dispatched || n.busy || !matchesBinding(g, n) || this.pendingGeneration.get(g.agentId) !== g.generation) return;
+    // The turn that was running ended the goal, so there is nothing left to pause, revise or clear.
+    const moot =
+      sameGoal(g, n) &&
+      cmd.kind !== "create" &&
+      cmd.kind !== "resume" &&
+      (n.ended || (cmd.kind !== "clear" && n.state !== g.prior && (n.state === "complete" || n.state === "blocked")));
+    if (moot) {
+      this.pendingGeneration.delete(g.agentId);
+      g.pending = null;
+      g.state = cmd.kind === "clear" && g.prior !== "verified" && g.prior !== "completed" ? "stopped" : g.prior;
+      g.stale = g.sourceStale;
+      if (cmd.kind === "clear") {
+        g.native = false;
+        g.nativeText = null;
+        g.question = null;
+      } else observe(g, n);
+      g.message = "The native goal ended before the change was sent.";
+      await this.save(g);
+      return;
+    }
     const valid =
       (cmd.kind === "clear" || cmd.kind === "pause" || (!g.stale && !g.incoming && !g.pendingScope)) &&
       (cmd.kind === "create"
-        ? n.state === "none"
-        : n.id === g.nativeId &&
-          n.objective === g.nativeText &&
+        ? n.state === "none" || !!n.ended
+        : sameGoal(g, n) &&
           (n.state === g.prior || (n.state === "complete" && (g.prior === "review" || g.prior === "verified" || g.prior === "completed"))));
-    if (!valid && cmd.kind === "create" && g.prior === "draft" && !n.id && !n.objective && matchesBinding(g, n)) {
+    if (!valid && cmd.kind === "create" && g.prior === "draft" && !occupied(n) && matchesBinding(g, n)) {
       this.pendingGeneration.delete(g.agentId);
       g.pending = null;
       g.state = "draft";

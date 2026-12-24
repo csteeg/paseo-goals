@@ -24,6 +24,7 @@ export type NativeSnapshot = {
   seconds: number | null;
   reason?: string;
   retryable?: boolean;
+  ended?: boolean;
 };
 export type NativeCommand = { kind: "create" | "revise"; objective: string } | { kind: "pause" | "resume" | "clear" };
 
@@ -186,7 +187,7 @@ function objectiveText(value: string) {
 function argument(before: NativeSnapshot, command: NativeCommand) {
   if ("objective" in command) {
     const text = objectiveText(command.objective);
-    if (command.kind === "create" ? before.state !== "none" : before.state !== "active" || text === before.objective)
+    if (command.kind === "create" ? before.state !== "none" && !before.ended : before.state !== "active" || text === before.objective)
       throw new Error(changed);
     return text;
   }

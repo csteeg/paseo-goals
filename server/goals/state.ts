@@ -232,6 +232,12 @@ export function queue(g: SavedGoal, operation: z.infer<typeof command>) {
 export function matchesBinding(g: SavedGoal, n: NativeSnapshot) {
   return n.interactive && n.provider === g.provider && n.workspaceId === g.workspaceId && g.thread === n.threadId;
 }
+/** Claude gives a running goal a new id after compaction, so there its objective identifies it. */
+export function sameGoal(g: SavedGoal, n: NativeSnapshot) {
+  return !!n.id && n.objective === g.nativeText && (g.provider === "claude" || n.id === g.nativeId);
+}
+/** A goal the provider still holds. A finished Claude goal only survives in the transcript. */
+export const occupied = (n: NativeSnapshot) => !n.ended && !!(n.id || n.objective);
 export function conflict(g: SavedGoal, reason: string) {
   g.state = "conflict";
   g.message = reason;
@@ -260,14 +266,14 @@ export function observe(g: SavedGoal, n: NativeSnapshot) {
   const op = g.pending;
   if (op && !g.dispatched) return;
   if (op) {
-    const same = g.nativeId === n.id && g.nativeText === n.objective;
+    const same = sameGoal(g, n);
     const confirmed =
       op.kind === "clear" || (op.kind === "pause" && g.provider === "claude")
         ? n.state === "none"
         : op.kind === "pause"
           ? same && n.state === "paused"
           : op.kind === "resume"
-            ? (same || (g.provider === "claude" && !!n.id && n.objective === g.nativeText)) && n.state === "active"
+            ? same && n.state === "active"
             : "objective" in op && n.objective === op.objective && !!n.id && n.state !== "none";
     if (!confirmed) {
       g.message = "No confirmation from the provider yet. Check before taking another action.";
@@ -291,7 +297,7 @@ export function observe(g: SavedGoal, n: NativeSnapshot) {
   } else if (g.provider === "claude" && g.manualPause && n.state === "none") {
     g.state = "paused";
     return;
-  } else if (n.id !== g.nativeId || n.objective !== g.nativeText || n.state === "none") {
+  } else if (!sameGoal(g, n) || n.state === "none") {
     conflict(g, "The native goal was changed or cleared outside Paseo Goals. Check the session.");
     return;
   }
@@ -299,12 +305,10 @@ export function observe(g: SavedGoal, n: NativeSnapshot) {
     g.state = "paused";
     return;
   }
-  if (g.manualPause && n.state !== "paused") {
-    conflict(g, "The paused goal resumed elsewhere.");
-    return;
-  }
+  if (sameGoal(g, n)) g.nativeId = n.id;
   g.seconds = n.seconds ?? g.seconds;
-  if (n.state === "paused") g.manualPause = true;
+  // The provider pauses and resumes on its own too. Follow it.
+  g.manualPause = n.state === "paused";
   if (n.state === "complete") {
     // The provider ending a run does not answer an outstanding user decision.
     g.state = "review";

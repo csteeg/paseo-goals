@@ -17,7 +17,8 @@ const codexRow = z.object({
   time_used_seconds: z.int().nonnegative(),
 });
 type State = "active" | "paused" | "blocked" | "complete" | "limited";
-export type ObservedGoal = { id: string; objective: string; state: State; seconds: number | null };
+// ended: the provider dropped the goal (met or impossible), only its transcript record is left.
+export type ObservedGoal = { id: string; objective: string; state: State; seconds: number | null; ended?: boolean };
 const missing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === "ENOENT";
 const invalid = () => new Error("Unrecognized goal storage format.");
 
@@ -130,13 +131,20 @@ function transcriptReader(thread: string) {
           if (latest) throw invalid();
           return null;
         }
-        return { id, objective: attachment.condition, seconds: null, state: latest?.state ?? "active" };
+        return {
+          id,
+          objective: attachment.condition,
+          seconds: null,
+          state: latest?.state ?? "active",
+          ...(latest?.ended && { ended: true }),
+        };
       }
       latest ??= {
         id,
         objective: attachment.condition,
         seconds: null,
         state: attachment.failed || attachment.unfinished || capped ? "blocked" : attachment.met ? "complete" : "active",
+        ...((attachment.met || attachment.failed) && { ended: true }),
       };
     }
     if (!complete) return undefined;

@@ -52,6 +52,14 @@ function Link({ currentScreen, openScreen }: PluginSidebarItemProps) {
   );
 }
 const noArgs = {};
+const prStates: Record<PrGoal["state"], string> = {
+  waiting: "Waiting",
+  running: "Running",
+  verified: "Verified",
+  blocked: "Blocked",
+  superseded: "Superseded",
+  closed: "Closed",
+};
 type PrData = { problem: string | null; goals: PrGoal[] };
 function usePrData() {
   const [data, set] = useState<PrData | null>(null);
@@ -87,7 +95,7 @@ function PrList({
           <Pressable accessibilityRole="button" onPress={() => expand(selected === root.id ? null : root.id)}>
             <Text style={{ color: c.foreground, fontWeight: "600" }}>{root.url}</Text>
             <Text style={{ color: root.state === "verified" ? c.statusSuccess : c.foregroundMuted }}>
-              {root.state} · {root.head.slice(0, 10)} · {prReason(root)}
+              {prStates[root.state]} · {root.head.slice(0, 10)} · {prReason(root)}
             </Text>
           </Pressable>
           {selected === root.id && (
@@ -102,12 +110,12 @@ function PrList({
                 .map((child) => (
                   <View key={child.id}>
                     <Text style={{ color: c.foreground }}>
-                      {prTemplates[child.template].title} · {child.head.slice(0, 10)} · {child.state}
+                      {prTemplates[child.template].title} · {child.head.slice(0, 10)} · {prStates[child.state]}
                     </Text>
                     <Text style={{ color: c.foregroundMuted }}>{prReason(child)}</Text>
                     {child.attempts.map((a, i) => (
                       <Text key={i} style={{ color: c.foregroundMuted }}>
-                        {a.agentId} · {a.sessionId} · {a.status}
+                        Attempt {i + 1} · {a.status}
                       </Text>
                     ))}
                   </View>

@@ -104,6 +104,7 @@ const verdict = z.object({
     condition: objective,
     met: z.boolean(),
     failed: z.boolean().optional(),
+    unfinished: z.boolean().optional(),
     sentinel: z.boolean().optional(),
   }),
 });
@@ -135,7 +136,7 @@ function transcriptReader(thread: string) {
         id,
         objective: attachment.condition,
         seconds: null,
-        state: attachment.failed || capped ? "blocked" : attachment.met ? "complete" : "active",
+        state: attachment.failed || attachment.unfinished || capped ? "blocked" : attachment.met ? "complete" : "active",
       };
     }
     if (!complete) return undefined;

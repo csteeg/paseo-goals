@@ -27,7 +27,7 @@ Choose **Change** under the current mode to compare all modes. **Host default** 
 - **Monitor** reads status. **Manual** allows an explicit proposal. **Suggest** lets the agent propose substantial tasks. Start proposals yourself.
 - **Smart** lets the current model choose clear, iterative tasks. **Always** includes short execution requests. Smart explicitly covers a request to implement an agreed plan, including a Superpowers plan. Writing a plan alone does not authorize implementation. Both modes instruct the agent to leave questions and brainstorming alone. Classification depends on the model calling the tool.
 - The plugin adds a tool and instructions to eligible chats. It leaves the original message intact. A native start sends a separate `/goal` command to an idle agent. There is no independent scheduler or extra model call for every message.
-- A Claude goal ends with a stop clause: Claude Code may end it while the only work left waits on a person. The goal then moves to review with its open criteria.
+- A Claude goal ends with a stop clause: Claude Code may end it while the only work left waits on a person. The goal then shows as blocked. Resume it once you have answered.
 - The agent reports evidence. The user can confirm or reject it. A provider finishing a task does not verify the acceptance criteria. Scope changes suggested by the agent need approval.
 
 ## Checking a native start

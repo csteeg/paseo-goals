@@ -205,6 +205,8 @@ test("Claude ignores another session and sidechains, verifies the original start
   );
   assert.equal(transcriptGoal(thread, [start, record(false, { failed: true })], true)?.state, "blocked");
   assert.equal(transcriptGoal(thread, [start, record(true)], true)?.state, "complete");
+  // Ended only by its own stop clause: the work is not done, whatever the verification mode.
+  assert.equal(transcriptGoal(thread, [start, record(true, { unfinished: true })], true)?.state, "blocked");
   assert.equal(transcriptGoal(thread, [start, record(true, { sentinel: true })], true), null);
   assert.throws(() => transcriptGoal(thread, [record(true)], true));
   assert.throws(() => transcriptGoal(thread, [], false));

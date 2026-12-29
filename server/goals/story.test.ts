@@ -353,7 +353,7 @@ test("G08: actual tool schemas, direct calls, session identity and reopening", a
     assert.doesNotThrow(() => z.toJSONSchema(tool.input));
     const schema = JSON.stringify(z.toJSONSchema(tool.input, { io: "input", target: "draft-7" }));
     assert.doesNotMatch(schema, /objective|estimateMinutes|evidenceBatch|criterionId/);
-    assert.ok(schema.length < 300);
+    assert.ok(schema.length < 450);
     // Paseo reconstructs its catalog with fromJSONSchema before the plugin validates the input.
     const wire = z.fromJSONSchema(JSON.parse(schema));
     const input = {

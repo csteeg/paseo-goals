@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile, symlink } from "node:fs/promises";
@@ -746,6 +747,34 @@ async function interactiveTool(t: TestContext) {
   }
   return { send, engine, f, tool, prompt };
 }
+
+test("The published schema types the goal version and a client that sends it as text can still report", async (t) => {
+  const { send, f, tool } = await interactiveTool(t);
+  // The daemon publishes this schema and validates calls against it before the plugin does.
+  const published = z.toJSONSchema(tool.input, { io: "input", target: "draft-2020-12" });
+  assert.deepEqual(Object.keys(published.properties!).sort(), ["action", "id", "requestId", "revision"]);
+  assert.match(JSON.stringify(published.properties!.revision), /"type":"integer"/);
+  assert.deepEqual(published.required, ["action"]);
+  const wire = z.fromJSONSchema(published as Parameters<typeof z.fromJSONSchema>[0]);
+  const parse = (input: unknown) => tool.input.parse(wire.parse(input));
+  const ctx = { agent: f.agent, paseo: f.host, signal: new AbortController().signal } as unknown as Parameters<typeof tool.execute>[1];
+  const { id, revision } = (await send(start)).goal;
+  const action = { kind: "step", step: "Collecting sources", question: null };
+  const reply = await tool.execute(parse({ id, revision: String(revision), action }), ctx);
+  assert.ok(!reply.isError, reply.text);
+  assert.equal(JSON.parse(reply.text!).goal.revision, revision + 1);
+  const stale = await tool.execute(parse({ id, revision: String(revision), action }), ctx);
+  assert.equal(stale.text, "The goal changed. Reopen it.");
+  for (const bad of ["", " ", "-1", "1.5", "1e3", "0x6", "six", "9".repeat(20), -1, 1.5, null, true]) {
+    assert.throws(() => parse({ id, revision: bad, action }), `revision ${JSON.stringify(bad)}`);
+    assert.equal(tool.input.safeParse({ id, revision: bad, action }).success, false);
+  }
+  for (const input of [{ action: { ...action, id, revision: revision + 1 } }, { id, action }, { revision: revision + 1, action }]) {
+    const misplaced = await tool.execute(parse(input), ctx);
+    assert.equal(misplaced.isError, true);
+    assert.match(misplaced.text!, /id and revision next to action/);
+  }
+});
 
 test("Smart loads guidance on demand without changing goals or prompting on every update", async (t) => {
   const { send, tool, prompt, engine, f } = await interactiveTool(t);

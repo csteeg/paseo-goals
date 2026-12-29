@@ -17,7 +17,14 @@ function toolInput(mode: GoalMode) {
   const [create, revise, step, evidence] = goalAction.options;
   // Paseo publishes the input side of the pipe. It parses every call through
   // both sides before execute, including updates from older conversations.
-  const envelope = z.looseObject({ action: z.looseObject({ kind: z.string() }) });
+  // Clients can send an undeclared field as text, so declare every top-level field.
+  // Some still send the revision as text. Publish both forms, or the daemon refuses it first.
+  const envelope = z.looseObject({
+    action: z.looseObject({ kind: z.string() }),
+    id: z.string().optional(),
+    revision: z.union([z.int().nonnegative(), z.string().regex(/^\d+$/).transform(Number)]).optional(),
+    requestId: z.string().optional(),
+  });
   return envelope.pipe(
     z.object({
       action: z.discriminatedUnion("kind", [
@@ -30,7 +37,7 @@ function toolInput(mode: GoalMode) {
         evidenceBatch,
       ]),
       id: z.string().optional(),
-      revision: z.number().int().nonnegative().default(0),
+      revision: z.number().int().nonnegative().optional(),
       requestId: z.string().trim().min(1).max(100).optional(),
     }),
   );
@@ -43,10 +50,18 @@ function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string, sett
     execute: async ({ action, id, revision, requestId }, { agent, paseo, signal }) => {
       try {
         requireGoal(!signal.aborted && agent.id === agentId && !agent.background && !agent.parentAgentId);
+        requireGoal(
+          ["read", "create", "propose"].includes(action.kind) || (id !== undefined && revision !== undefined),
+          "Send id and revision next to action, not inside it. Read the goal for the current values.",
+        );
         const reply =
           action.kind === "read"
             ? await goals.read(paseo, agentId, undefined, { nonce, mode })
-            : await goals.change(paseo, { agentId, id, revision, requestId: requestId ?? crypto.randomUUID(), action }, { nonce, mode });
+            : await goals.change(
+                paseo,
+                { agentId, id, revision: revision ?? 0, requestId: requestId ?? crypto.randomUUID(), action },
+                { nonce, mode },
+              );
         requireGoal(reply.mode === mode, "Reopen the session after changing the mode.");
         const g = reply.goal;
         const full = action.kind === "read";

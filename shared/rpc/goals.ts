@@ -12,7 +12,6 @@ export const goalResponse = z.object({
   nativeAvailable: z.boolean(),
   nativeCanQueue: z.boolean().optional(),
   nativeRequired: z.boolean().optional(),
-  linked: z.boolean().optional(),
 });
 export type GoalResponse = z.infer<typeof goalResponse>;
 export const goalFile = defineRpc({
@@ -32,6 +31,5 @@ export const goalsWatch = defineSubscription({
   event: z.object({
     goals: z.array(liveGoal),
     result: resultCard.optional(),
-    c4Available: z.boolean().optional(),
   }),
 });

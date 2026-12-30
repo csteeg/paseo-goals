@@ -19,7 +19,6 @@ const create: GoalAction = {
     objective: "Deploy the service",
     constraints: "",
     criteria: ["It answers"],
-    checkPr: false,
     requiresCode: false,
   },
 };
@@ -244,11 +243,11 @@ test("answering a question asks for new evidence before the goal closes", async 
 });
 
 test("a code goal only closes on evidence tied to the current commit", () => {
-  const scope = { title: "T", objective: "O", constraints: "", criteria: ["C"], checkPr: false, requiresCode: true };
+  const scope = { title: "T", objective: "O", constraints: "", criteria: ["C"], requiresCode: true };
   const n = { provider: "claude", workspaceId: "w", threadId: "s" } as NativeSnapshot;
   const close = (head: string | null, evidenceHead: string | null) => {
-    const g = createRecord("a", n, scope, "O", null, new Date(0).toISOString());
-    g.criteria = [{ id: "c", text: "C", source: "user", status: "reported", note: "n", at: "", head: evidenceHead }];
+    const g = createRecord("a", n, scope, "O", new Date(0).toISOString());
+    g.criteria = [{ id: "c", text: "C", status: "reported", note: "n", at: "", head: evidenceHead }];
     Object.assign(g, { state: "review", head });
     recount(g);
     return g.state;

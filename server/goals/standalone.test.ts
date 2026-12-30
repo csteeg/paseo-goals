@@ -11,7 +11,7 @@ import { GoalRepository } from "./repository.ts";
 import { registerGoals } from "./integration.ts";
 import type { Host, Preferences } from "./ports.ts";
 import { singleWriter } from "../system.ts";
-import { personalSession } from "../../shared/goals/routing.ts";
+import { eligible } from "../../shared/goals/routing.ts";
 import type { GoalAction, GoalDetail } from "../../shared/goals/model.ts";
 import type { NativeSnapshot } from "./provider.ts";
 import { preferences } from "../../shared/settings.ts";
@@ -24,7 +24,6 @@ const start = {
     objective: "Deliver a comparison",
     constraints: "No external writes",
     criteria: ["Cite sources"],
-    checkPr: false,
     requiresCode: false,
   },
 };
@@ -164,8 +163,7 @@ test("Hook excludes delegated sessions and imported history and respects Off and
   ]) {
     assert.equal(await engine.opening({ ...q, ...change } as PluginSessionOpenRequest, true), undefined);
   }
-  assert.equal(personalSession({ "c4-target": "work" }, {}), false);
-  assert.equal(personalSession({}, { "c4.workItem": 42 }), false);
+  assert.equal(eligible({ "c4-target": "work" }, {}), false);
   f.agent.metadata["goals.managed"] = true;
   await assert.rejects(f.apply(start));
   assert.deepEqual(f.goals.summaries(), []);

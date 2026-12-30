@@ -11,7 +11,7 @@ import { GoalPanel } from "./detail.tsx";
 import { sessionFeed } from "./session-feed.ts";
 import { useMemo } from "react";
 import { ringColor, ringMark, ringSvg } from "./ring.ts";
-import { forAgent, sessionKind, sessionStatus } from "./view.ts";
+import { forAgent, goalSession, sessionStatus } from "./view.ts";
 
 function Content(props: PluginComposerPillPopoverProps) {
   return (
@@ -34,8 +34,8 @@ function Content(props: PluginComposerPillPopoverProps) {
 export function addGoalComposer(client: PluginClientContext) {
   const useSession = sessionFeed(client);
 
-  function SessionGoal({ theme, host, agentId, openPopover, story }: PluginComposerPillItemProps & { story: boolean }) {
-    const { goals, c4Available } = useSession(host.id, agentId);
+  function SessionGoal({ theme, host, agentId, openPopover }: PluginComposerPillItemProps) {
+    const { goals } = useSession(host.id, agentId);
     const goal = forAgent(goals, agentId);
     const { percent, title } = sessionStatus(goal);
     const mark = ringMark(goal);
@@ -46,15 +46,14 @@ export function addGoalComposer(client: PluginClientContext) {
         return <Icon size={16} color={color} icon={vector} />;
       };
     }, [mark, percent, color]);
-    if (story && !c4Available) return null;
     return <ComposerPill icon={icon} label={percent === null ? "" : percent + "%"} title={title} onPress={() => openPopover(Content)} />;
   }
 
   function GoalComposer(props: PluginComposerPillItemProps) {
     const settings = useSettings(preferences);
-    const kind = useAgent(props.agentId, (agent) => sessionKind(agent, props.host.id, props.workspaceId));
-    if (!kind || settings.status !== "ready" || settings.values.goalMode === "off") return null;
-    return <SessionGoal {...props} story={kind === "story"} />;
+    const managed = useAgent(props.agentId, (agent) => goalSession(agent, props.host.id, props.workspaceId));
+    if (!managed || settings.status !== "ready" || settings.values.goalMode === "off") return null;
+    return <SessionGoal {...props} />;
   }
 
   return client.addComposerPillItem({ id: "paseo-goals", title: "Paseo Goal", Component: GoalComposer });

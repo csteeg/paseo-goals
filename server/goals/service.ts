@@ -1,12 +1,13 @@
 import { join } from "node:path";
 import { completion } from "../../shared/goals/activity.ts";
 import { clearQuestion, deliveredFile, recordStep } from "./activity.ts";
-import type { GoalSources, Host as Paseo, Preferences } from "./ports.ts";
+import type { Host as Paseo, Preferences } from "./ports.ts";
 import type { z } from "zod";
-import { goalDetail, sameStory, type StoryKey, type GoalMode } from "../../shared/goals/model.ts";
+import { goalDetail, type GoalMode } from "../../shared/goals/model.ts";
 import type { goalChange, GoalResponse } from "../../shared/rpc/goals.ts";
 import { goalCheckout } from "../system.ts";
-import { agentAllowed, eligible, sensitive, targetOf } from "./policy.ts";
+import { agentAllowed, sensitive } from "./policy.ts";
+import { eligible } from "../../shared/goals/routing.ts";
 import { bounded, changeNative, NativeNotReady, nativeIdentity, readNative, type NativeSnapshot } from "./provider.ts";
 import { GoalRepository } from "./repository.ts";
 import {
@@ -24,7 +25,6 @@ import {
   queue,
   recount,
   requireGoal,
-  sourceChanged,
   submitEvidence,
   terminal,
   type SavedGoal,
@@ -34,7 +34,6 @@ export type GoalDeps = {
   folder: string;
   settings: () => Promise<Preferences>;
   owned: () => Promise<boolean>;
-  sources?: GoalSources;
   read?: typeof readNative;
   change?: typeof changeNative;
   checkout?: typeof goalCheckout;
@@ -56,7 +55,7 @@ export class Goals {
   private readonly overrides = new Map<string, GoalMode>();
   private readonly passive = new Set<string>();
   private readonly children = new Set<string>();
-  private readonly listeners = new Set<(story: boolean) => void>();
+  private readonly listeners = new Set<() => void>();
   private readonly pendingGeneration = new Map<string, string>();
   private readonly sessions = new Map<string, string>();
   private stopped = false;
@@ -69,10 +68,10 @@ export class Goals {
     this.listeners.clear();
     this.sessions.clear();
   }
-  notify(story = false) {
-    for (const f of this.listeners) f(story);
+  notify() {
+    for (const f of this.listeners) f();
   }
-  listen(f: (story: boolean) => void) {
+  listen(f: () => void) {
     this.listeners.add(f);
     return () => this.listeners.delete(f);
   }
@@ -130,13 +129,8 @@ export class Goals {
         g?.workspaceId && !g.stale && g.report?.files.includes(name) && this.mode(agentId, await this.deps.settings()) !== "off",
         "File unavailable.",
       );
-      const { n, cwd, target } = await this.context(p, agentId);
-      requireGoal(
-        matchesBinding(g, n) &&
-          (g.target === undefined || g.target === target) &&
-          (!g.story || same(g.story, this.deps.sources?.resolve(target))),
-        "Open the original workspace.",
-      );
+      const { n, cwd } = await this.context(p, agentId);
+      requireGoal(matchesBinding(g, n), "Open the original workspace.");
       const path = await deliveredFile(cwd, name);
       return { workspaceId: g.workspaceId, path: join(cwd, path) };
     });
@@ -144,18 +138,12 @@ export class Goals {
   summaries() {
     return this.repo.all().map((g) => {
       const summary = asSummary(g);
-      if (g.incoming) summary.scopeChange = true;
       return summary;
     });
   }
   // Older versions recorded a refused first create as a draft. Only these pre-send
   // failures are recoverable. An interrupted or unacknowledged command is never replayed.
-  async recoverUnsent(
-    session: { agentId: string; provider: string; workspaceId: string | null },
-    target: number | null,
-    nonce: string,
-    mode: "smart",
-  ) {
+  async recoverUnsent(session: { agentId: string; provider: string; workspaceId: string | null }, nonce: string, mode: "smart") {
     const { agentId } = session;
     return this.repo.run(agentId, async () => {
       const saved = this.find(agentId);
@@ -172,15 +160,11 @@ export class Goals {
         !saved.thread ||
         saved.provider !== session.provider ||
         saved.workspaceId !== session.workspaceId ||
-        saved.target !== target ||
         !["claude", "codex"].includes(saved.provider) ||
         saved.requests.length !== 1 ||
         saved.stale ||
-        saved.sourceStale ||
-        saved.incoming ||
         !saved.total ||
-        saved.question ||
-        (saved.story && !same(saved.story, this.deps.sources?.resolve(target)))
+        saved.question
       )
         return;
       const age = Date.now() - Date.parse(saved.createdAt);
@@ -218,7 +202,7 @@ export class Goals {
       g.pending = null;
       if (g.state === "draft") {
         g.native = false;
-        g.stale = g.sourceStale;
+        g.stale = false;
         g.nativeStart = "failed";
       }
       g.message = "Automatic checks ended. Paseo could not confirm a free native session. No command was sent.";
@@ -236,16 +220,6 @@ export class Goals {
     const session = this.repo.forAgent(agentId);
     return session.find((g) => !terminal(g)) ?? session[0];
   }
-  planOwner(work: number, agentId: string, key: StoryKey | null) {
-    if (this.repo.incomplete || !key || key.id !== work) return false;
-    if (this.repo.forAgent(agentId).some((g) => g.story?.id === work && !sameStory(g.story, key))) return false;
-    let found: SavedGoal | undefined;
-    for (const g of this.repo.all()) {
-      if (g.story?.id !== work || terminal(g) || g.state === "draft") continue;
-      if (!found || g.createdAt < found.createdAt || (g.createdAt === found.createdAt && g.id < found.id)) found = g;
-    }
-    return !found || (found.agentId === agentId && !!found.story && sameStory(found.story, key));
-  }
   private async save(g: SavedGoal) {
     g.updatedAt = now();
     g.revision++;
@@ -253,7 +227,7 @@ export class Goals {
     if (!g.question) clearQuestion(g);
     requireGoal((await this.deps.owned()) && !this.stopped, "Only the active Paseo Goals installation can save a goal.");
     await this.repo.save(g);
-    this.notify(!!g.story);
+    this.notify();
   }
   private async context(p: Paseo, agentId: string, identityOnly = false) {
     const a = (await p.agents.ref(agentId).refresh())?.agent;
@@ -265,61 +239,21 @@ export class Goals {
     const n = this.deps.read ? await this.deps.read(p, agentId) : identityOnly ? nativeIdentity(a) : await readNative(p, agentId, a);
     if (identityOnly && !this.deps.read) requireGoal(!n.reason, "Open the original session to view this goal.");
     requireGoal(n.interactive && n.provider === a.provider && n.workspaceId === (a.workspaceId ?? null), "Could not confirm the session.");
-    const target = targetOf(a.labels ?? {}, a.metadata ?? {});
-    if (target !== null) {
-      requireGoal(this.deps.sources, "C4 is unavailable on this host.");
-      if (this.deps.sources.prepare) requireGoal(await this.deps.sources.prepare(target), "C4 or the linked story is unavailable.");
-    }
-    return { n, cwd: a.cwd, target };
+    return { n, cwd: a.cwd };
   }
-  private async refresh(g: SavedGoal, cwd: string, target: number | null, readSource: boolean) {
+  private async refresh(g: SavedGoal, cwd: string) {
     if (g.state === "conflict" || g.state === "stopped") return;
-    if (g.story) {
-      const key = this.deps.sources?.resolve(target) ?? null;
-      if (!same(g.story, key)) {
-        g.sourceStale = g.stale = true;
-        g.message = "The story is ambiguous or its source is out of date.";
-        recount(g);
-        return;
-      }
-      if (readSource) {
-        try {
-          const source = await this.deps.sources!.story(g.story);
-          if (sensitive(source)) throw new Error();
-          sourceChanged(g, source);
-          g.sourceStale = g.stale = false;
-          g.message = "";
-        } catch {
-          g.sourceStale = g.stale = true;
-          g.message = "Story criteria unavailable. Check the source again.";
-        }
-      }
-    }
-    const head = g.scope.requiresCode !== false || g.scope.checkPr ? await (this.deps.checkout ?? goalCheckout)(cwd) : null;
-    assess(g, head, this.deps.sources?.checks(g.story, g.prUrl) ?? null, now());
+    const head = g.scope.requiresCode !== false ? await (this.deps.checkout ?? goalCheckout)(cwd) : null;
+    assess(g, head);
   }
-  private reply(
-    g: SavedGoal | undefined,
-    mode: GoalMode,
-    n: NativeSnapshot,
-    write: boolean,
-    agentId: string,
-    linked = !!g?.story,
-  ): GoalResponse {
+  private reply(g: SavedGoal | undefined, mode: GoalMode, n: NativeSnapshot, write: boolean, agentId: string): GoalResponse {
     let message = this.repo.incomplete
       ? "Damaged goal record. Check goals-v1 and restart the plugin. New goals are blocked."
       : (n.reason ?? "");
     let detail = g ? { ...goalDetail.parse(g), ...nativeView(g) } : null;
     if (!g && n.objective && n.id && !n.ended && !sensitive(n.objective)) {
       const text = n.objective.slice(0, 1800);
-      const preview = createRecord(
-        agentId,
-        n,
-        { title: text.slice(0, 100), objective: text, constraints: "", criteria: [], checkPr: false },
-        text,
-        null,
-        now(),
-      );
+      const preview = createRecord(agentId, n, { title: text.slice(0, 100), objective: text, constraints: "", criteria: [] }, text, now());
       preview.id = "observed";
       preview.native = true;
       preview.nativeId = n.id;
@@ -335,7 +269,6 @@ export class Goals {
     if (!writes) message = message || "Read-only. Check the host settings and session.";
     return {
       goal: detail,
-      linked,
       override: this.overrides.get(agentId) ?? null,
       mode,
       message,
@@ -353,13 +286,9 @@ export class Goals {
   private async authorizeTool(p: Paseo, agentId: string, via: { nonce: string; mode: GoalMode }, saved?: SavedGoal) {
     requireGoal(await this.check(agentId, via.mode, via.nonce));
     if (!saved) return;
-    const { n, target } = await this.context(p, agentId, true);
+    const { n } = await this.context(p, agentId, true);
     requireGoal(
-      matchesBinding(saved, n) &&
-        saved.state !== "conflict" &&
-        (saved.target === undefined || target === saved.target) &&
-        (!saved.story || same(saved.story, this.deps.sources?.resolve(target))) &&
-        (await this.check(agentId, via.mode, via.nonce)),
+      matchesBinding(saved, n) && saved.state !== "conflict" && (await this.check(agentId, via.mode, via.nonce)),
       "Open the original session to view this goal.",
     );
   }
@@ -379,12 +308,11 @@ export class Goals {
       const saved = this.find(agentId, id);
       if (via) await this.authorizeTool(p, agentId, via, saved);
       const writable = !this.readOnly(agentId) && (await this.deps.owned());
-      const { n, cwd, target } = await this.context(p, agentId);
+      const { n, cwd } = await this.context(p, agentId);
       if (!saved) {
         if (via) await this.authorizeTool(p, agentId, via);
-        return this.reply(undefined, mode, n, writable, agentId, target !== null);
+        return this.reply(undefined, mode, n, writable, agentId);
       }
-      requireGoal(saved.target === undefined || saved.target === target);
       const g = structuredClone(saved);
       // A reconnect can briefly lack a thread ID. Do not persist a conflict without evidence of another thread.
       if (
@@ -401,7 +329,7 @@ export class Goals {
       if (g.state !== "stopped" && (!terminal(g) || this.find(agentId)?.id === g.id) && !matchesBinding(g, n))
         conflict(g, "The original session has changed.");
       else if (!terminal(g) || ((g.state === "verified" || g.state === "completed") && this.find(agentId)?.id === g.id)) {
-        await this.refresh(g, cwd, target, false);
+        await this.refresh(g, cwd);
         observe(g, n);
       }
       if (g.pending && !g.dispatched && this.pendingGeneration.get(agentId) !== g.generation) {
@@ -445,17 +373,12 @@ export class Goals {
         (await this.check(agentId, mode, via?.nonce)) && (!via || (via.mode === mode && agentAllowed(mode, a.kind))),
         "The current mode does not allow this action.",
       );
-      const { n, cwd, target } = await this.context(p, agentId);
-      if ("scope" in a && a.scope.checkPr)
-        requireGoal(target !== null && this.deps.sources?.resolve(target), "No PR source is available on this host.");
+      const { n, cwd } = await this.context(p, agentId);
       const duplicate = this.repo.forAgent(agentId).find((g) => g.requests.includes(requestId));
       if (duplicate) {
-        requireGoal(duplicate.target === undefined || duplicate.target === target);
-        requireGoal(!duplicate.story || same(duplicate.story, this.deps.sources?.resolve(target)));
         if (via) await this.authorizeTool(p, agentId, via, duplicate);
         return this.reply(duplicate, mode, n, true, agentId);
       }
-      const creating = a.kind === "create";
       const before = this.find(agentId, id);
       let g: SavedGoal;
       if (a.kind === "create") {
@@ -467,24 +390,19 @@ export class Goals {
           !nativeProvider(n) || !!n.threadId,
           n.reason ?? "Native session ID unavailable. No goal started. Refresh after this turn and try again.",
         );
-        const story = this.deps.sources?.resolve(target) ?? null;
-        g = createRecord(agentId, n, a.scope, a.original, story, now());
-        g.target = target;
-        if (target !== null && !story) g.message = "No unique story found. Linked only to this local session.";
+        g = createRecord(agentId, n, a.scope, a.original, now());
       } else {
         requireGoal(before && before.id === id && revision === before.revision);
         if (via) await this.authorizeTool(p, agentId, via, before);
-        requireGoal(before.target === undefined || before.target === target);
-        requireGoal(!before.story || same(before.story, this.deps.sources?.resolve(target)));
         g = structuredClone(before);
         if (a.kind === "delete") {
           requireGoal(terminal(g) && !g.native && (await this.check(agentId, mode)), "Stop the goal before deleting its history.");
           await this.repo.remove(g.id);
-          this.notify(!!g.story);
-          return this.reply(undefined, mode, n, true, agentId, target !== null);
+          this.notify();
+          return this.reply(undefined, mode, n, true, agentId);
         }
         // A goal that closed by itself can still be rejected, as long as no newer goal took its place.
-        const reopen = a.kind === "reject" && g.state === "verified" && !g.story && this.find(agentId)?.id === g.id;
+        const reopen = a.kind === "reject" && g.state === "verified" && this.find(agentId)?.id === g.id;
         requireGoal(
           (!terminal(g) || reopen || ((g.state === "verified" || g.state === "completed") && g.native && a.kind === "stop")) &&
             (matchesBinding(g, n) || (a.kind === "stop" && g.state === "conflict")),
@@ -498,16 +416,11 @@ export class Goals {
         requireGoal(g.state !== "conflict" || a.kind === "stop", "Resolve the conflict in the native session first.");
       }
       const oldHead = g.head;
-      const previousIncoming = g.incoming;
-      if (a.kind !== "step" && a.kind !== "stop")
-        await this.refresh(g, cwd, target, creating || ["verify", "start", "finish", "acceptSource", "confirm"].includes(a.kind));
+      if (a.kind !== "step" && a.kind !== "stop") await this.refresh(g, cwd);
       if (g.native && (n.state === "unknown" || n.state === "unsupported")) observe(g, n);
       const canNative = nativeProvider(n) && (n.state === "none" || !!n.ended) && !!n.threadId;
       if (a.kind === "start" || a.kind === "create") {
-        requireGoal(
-          g.state === "draft" && !g.incoming && !g.stale && g.total > 0,
-          "Review the requirements and add at least one criterion first.",
-        );
+        requireGoal(g.state === "draft" && !g.stale && g.total > 0, "Review the requirements and add at least one criterion first.");
         requireGoal(!occupied(n));
         // A start request can wait for a positive empty snapshot.
         if (canNative || canWaitForNative(n)) {
@@ -520,20 +433,6 @@ export class Goals {
           g.state = "active";
           g.message = "Tracking only. Native controls are unavailable.";
         }
-      } else if (a.kind === "acceptSource") {
-        requireGoal(!g.pending && ["active", "draft", "review", "blocked"].includes(g.state), "Finish the pending change first.");
-        if (!g.incoming || g.stale || !same(g.incoming, previousIncoming)) {
-          await this.save(g);
-          throw new GoalError("The source changed again. Review the new criteria.");
-        }
-        g.storyCriteria = g.incoming;
-        g.incoming = null;
-        g.report = null;
-        g.step = "";
-        g.question = null;
-        g.choices = [];
-        g.response = null;
-        assess(g, g.head, this.deps.sources?.checks(g.story, g.prUrl) ?? null, now());
       } else if (a.kind === "step") {
         requireGoal(
           g.state === "active" || g.state === "blocked" || (g.state === "pending" && !g.dispatched && g.pending?.kind === "create"),
@@ -544,7 +443,6 @@ export class Goals {
           !via &&
             !!g.question &&
             !g.response &&
-            !g.incoming &&
             !g.stale &&
             (g.state === "active" || g.state === "blocked" || (g.native && g.state === "review")),
           "This question is no longer available.",
@@ -555,8 +453,6 @@ export class Goals {
         const current = await this.context(p, agentId);
         requireGoal(
           matchesBinding(g, current.n) &&
-            current.target === target &&
-            (!g.story || same(g.story, this.deps.sources?.resolve(target))) &&
             (g.native
               ? sameGoal(g, current.n) && current.n.state === (g.state === "review" ? "complete" : g.state)
               : !occupied(current.n) && current.n.state !== "unknown"),
@@ -636,7 +532,7 @@ export class Goals {
     if (cmd.kind === "clear" && n.ended && sameGoal(g, n)) {
       this.pendingGeneration.delete(g.agentId);
       g.pending = null;
-      g.stale = g.sourceStale;
+      g.stale = false;
       g.state = terminal({ ...g, state: g.prior }) ? g.prior : "stopped";
       g.native = false;
       g.nativeText = null;
@@ -646,14 +542,14 @@ export class Goals {
       return;
     }
     // Stopping works whatever the goal is doing now, as long as it is still this one.
-    const valid = cmd.kind === "clear" ? sameGoal(g, n) : !g.stale && !g.incoming && (n.state === "none" || !!n.ended);
+    const valid = cmd.kind === "clear" ? sameGoal(g, n) : !g.stale && (n.state === "none" || !!n.ended);
     if (!valid && cmd.kind === "create" && g.prior === "draft" && !occupied(n) && matchesBinding(g, n)) {
       this.pendingGeneration.delete(g.agentId);
       g.pending = null;
       g.state = "draft";
       g.native = false;
       g.nativeStart = "failed";
-      g.stale = g.sourceStale;
+      g.stale = false;
       g.message = "Draft saved. Check the requirements and native session before starting. No command was sent.";
       await this.save(g);
       return;
@@ -671,14 +567,10 @@ export class Goals {
     if (cmd.kind === "create") g.message = "Waiting for the provider to confirm the native goal. Do not send /goal again.";
     const canWrite = async () => {
       const current = (await p.agents.ref(g.agentId).refresh())?.agent;
-      const target = targetOf(current?.labels ?? {}, current?.metadata ?? {});
       return (
-        (target === null || !this.deps.sources?.prepare || (await this.deps.sources.prepare(target))) &&
         !!current &&
         current.id === g.agentId &&
         eligible(current.labels ?? {}, current.metadata ?? {}) &&
-        (g.target === undefined || target === g.target) &&
-        (!g.story || same(g.story, this.deps.sources?.resolve(target))) &&
         !current.archivedAt &&
         !current.internal &&
         !current.background &&
@@ -710,37 +602,6 @@ export class Goals {
     this.pendingGeneration.delete(g.agentId);
     await this.save(g);
   }
-  async updateSources(p: Paseo, storyChanged: boolean) {
-    if (this.stopped) return;
-    const visited = new Set<string>();
-    for (const entry of this.repo.all()) {
-      const id = entry.agentId;
-      if (
-        visited.has(id) ||
-        !entry.story ||
-        entry.state === "stopped" ||
-        (!storyChanged && !entry.scope.checkPr) ||
-        this.find(id)?.id !== entry.id
-      )
-        continue;
-      visited.add(id);
-      await this.repo
-        .run(id, async () => {
-          const saved = this.find(id);
-          if (!saved || saved.id !== entry.id || saved.pending || saved.state === "stopped") return;
-          const settings = await this.deps.settings();
-          if (!(await this.check(id, this.mode(id, settings)))) return;
-          const g = structuredClone(saved);
-          const context = await this.context(p, id).catch(() => null);
-          if (context && matchesBinding(g, context.n)) {
-            await this.refresh(g, context.cwd, context.target, storyChanged);
-            observe(g, context.n);
-          } else g.stale = true;
-          if (!same(g, saved)) await this.save(g);
-        })
-        .catch(() => {});
-    }
-  }
   interrupt(agentId: string) {
     this.pendingGeneration.delete(agentId);
   }
@@ -755,10 +616,10 @@ export class Goals {
       const mode = this.mode(agentId, settings);
       if (!(await this.check(agentId, mode))) return;
       const g = structuredClone(saved);
-      const { n, cwd, target } = await this.context(p, agentId);
+      const { n, cwd } = await this.context(p, agentId);
       if (!current() || !matchesBinding(g, n)) return;
       if (success && this.queuedStart(agentId) && (n.busy || canWaitForNative(n))) return "retry" as const;
-      await this.refresh(g, cwd, target, !!g.pending || n.state === "complete");
+      await this.refresh(g, cwd);
       if (!current()) return;
       if (g.pending && !g.dispatched && (!success || this.pendingGeneration.get(agentId) !== g.generation)) {
         this.pendingGeneration.delete(agentId);

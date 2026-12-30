@@ -5,18 +5,7 @@ import assert from "node:assert/strict";
 
 import { goalProgress, goalCountLabel } from "../../shared/goals/display.ts";
 import type { GoalSummary } from "../../shared/goals/model.ts";
-import {
-  changeTarget,
-  actionPoint,
-  boardActions,
-  criteriaDiff,
-  forAgent,
-  goalControls,
-  sessionStatus,
-  sessionKind,
-  released,
-  shown,
-} from "./view.ts";
+import { changeTarget, actionPoint, boardActions, forAgent, goalControls, sessionStatus, goalSession, released, shown } from "./view.ts";
 
 const first: GoalSummary = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -28,7 +17,6 @@ const first: GoalSummary = {
   confirmed: 2,
   total: 3,
   updatedAt: "2026-01-03",
-  story: { organization: "org", project: "project", id: 8 },
   step: "Testen",
   question: null,
   stale: false,
@@ -52,7 +40,7 @@ test("session progress distinguishes reported evidence from confirmation and ver
 });
 
 test("a question has a compact marker and long text stays inside the panel", () => {
-  const waiting = { ...first, title: "🚀".repeat(60), story: null, question: "Ship today?" };
+  const waiting = { ...first, title: "🚀".repeat(60), question: "Ship today?" };
   assert.deepEqual(sessionStatus(waiting), { percent: 67, title: "Goal · Native active · Needs input · 67% of criteria confirmed" });
   assert.equal(sessionStatus({ ...waiting, state: "paused" }).percent, 67);
   const stale = { ...waiting, provider: "claude", stale: true };
@@ -74,9 +62,9 @@ test("the session item belongs only to interactive chats in the current host and
     status: "idle" as const,
   };
   const story = { ...agent, labels: { "c4-target": "AB#8" } };
-  assert.equal(sessionKind(agent, "h", "w"), "personal");
-  assert.equal(sessionKind(story, "h", "w"), "story");
-  const excluded: Parameters<typeof sessionKind>[0][] = [
+  assert.equal(goalSession(agent, "h", "w"), true);
+  assert.equal(goalSession(story, "h", "w"), true);
+  const excluded: Parameters<typeof goalSession>[0][] = [
     { ...agent, hostId: "x" },
     { ...agent, workspaceId: "x" },
     { ...agent, background: true },
@@ -86,12 +74,12 @@ test("the session item belongs only to interactive chats in the current host and
     { ...agent, metadata: { "goals.managed": true } },
   ];
   for (const other of excluded) {
-    assert.equal(sessionKind(other, "h", "w"), null);
+    assert.equal(goalSession(other, "h", "w"), false);
   }
 });
 
-test("session and overview retain loose goals and prefer open goals to newer history", () => {
-  const personal = { ...first, agentId: "b", story: null, id: "2", question: "Welke test?", updatedAt: "2026-01-01" };
+test("session and overview retain goals and prefer open goals to newer history", () => {
+  const personal = { ...first, agentId: "b", id: "2", question: "Welke test?", updatedAt: "2026-01-01" };
   const last = { ...first, id: "3", state: "verified" as const, updatedAt: "2026-01-04" };
   const all = [last, first, personal];
   assert.deepEqual(shown(all, "open"), [personal, first]);
@@ -100,11 +88,6 @@ test("session and overview retain loose goals and prefer open goals to newer his
   assert.equal(forAgent([last], "a"), last);
   assert.equal(forAgent(all, "c"), undefined);
   assert.equal(all[0], last);
-});
-
-test("criteria comparisons show removed requirements and distinguish duplicate criteria from reordering", () => {
-  assert.deepEqual(criteriaDiff(["a", "b"], ["b", "a"]), []);
-  assert.deepEqual(criteriaDiff(["a", "b", "b"], ["b", "a", "c"]), ["− b", "+ c"]);
 });
 
 test("Creating after a released goal never targets its saved revision", () => {
@@ -180,7 +163,6 @@ test("actions count a goal once and prefer questions over blockers", () => {
     ["question", "blocked", "status"],
   );
   assert.equal(actionPoint({ ...question, question: null, state: "active" }), null);
-  assert.equal(actionPoint({ ...first, scopeChange: true })?.kind, "review");
   assert.equal(actionPoint({ ...first, state: "draft", nativeStart: "failed" })?.kind, "blocked");
   assert.equal(actionPoint({ ...first, state: "paused" }), null);
   assert.equal(actionPoint({ ...first, state: "verified" }), null);
@@ -196,7 +178,6 @@ test("the ring distinguishes decisions, review, pending verification and actual 
   assert.equal(ringMark({ ...first, state: "paused" }), "paused");
   assert.equal(ringMark({ ...first, state: "stopped" }), "stopped");
   assert.equal(ringMark({ ...first, state: "pending" }), "pending");
-  assert.equal(ringMark({ ...first, scopeChange: true }), "review");
   const ready = { ...first, state: "review" as const, confirmed: 3 };
   assert.equal(ringMark(ready), "review");
   assert.equal(ringMark({ ...first, state: "completed" }), "progress");

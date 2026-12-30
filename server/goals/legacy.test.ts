@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { Goals } from "./service.ts";
 import { GoalRepository } from "./repository.ts";
+import type { Host } from "./ports.ts";
+import type { NativeSnapshot } from "./provider.ts";
 
 const at = "2026-01-02T10:00:00.000Z";
 const scope = {
@@ -120,5 +124,26 @@ test("records saved by earlier versions still load", async (t) => {
   assert.equal(repo.all().length, records.length);
   // Changes that can no longer be sent are forgotten, so nothing is left waiting for them.
   const states = Object.fromEntries(repo.all().map((g) => [g.agentId, g.pending ? "pending" : g.state]));
-  assert.deepEqual(states, { test: "paused", b: "active", c: "active", d: "active" });
+  assert.deepEqual(states, { test: "paused", b: "active", c: "active", d: "completed" });
+
+  // The paused work item chat can still be read and stopped, and the session takes a new goal.
+  const agent = { id: "test", provider: "claude", labels: { "c4-target": "AB#7" }, metadata: {}, workspaceId: "w", cwd: folder };
+  const host = { agents: { ref: () => ({ refresh: async () => ({ agent }) }) } } as unknown as Host;
+  const native = { provider: "claude", workspaceId: "w", threadId: "session", interactive: true, busy: true, state: "none" };
+  const goals = new Goals({
+    folder,
+    settings: async () => ({ goalMode: "smart" }),
+    owned: async () => true,
+    read: async () => ({ ...native, id: null, objective: null, seconds: null }) as NativeSnapshot,
+  });
+  const read = (await goals.read(host, "test")).goal!;
+  assert.equal(read.state, "paused");
+  assert.equal(read.criteria.length, 3);
+  const change = async (action: Parameters<Goals["change"]>[1]["action"], id?: string, revision = 0) =>
+    (await goals.change(host, { agentId: "test", requestId: randomUUID(), id, revision, action })).goal!;
+  const stopped = await change({ kind: "stop" }, read.id, read.revision);
+  assert.equal(stopped.state, "stopped");
+  assert.equal(stopped.message, "Stopped.");
+  const next = await change({ kind: "create", original: "New", scope: { ...scope, criteria: ["Done"] } });
+  assert.equal(next.nativeStart, "queued");
 });

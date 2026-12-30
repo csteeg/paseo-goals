@@ -2,19 +2,13 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { registerGoals } from "./server/goals/integration.ts";
 import { preferences } from "./shared/settings.ts";
 import { dataPath, singleWriter } from "./server/system.ts";
-import { eligible } from "./server/goals/policy.ts";
-import { c4Sources, linkC4 } from "./server/goals/bridge.ts";
+import { eligible } from "./shared/goals/routing.ts";
 
 export default function activate(server: PluginServerContext) {
   const settings = server.registerSettings(preferences);
   const folder = dataPath();
   const lock = singleWriter(folder);
-  const enabled = async () => {
-    const s = await settings.read();
-    return s.status === "ready" && s.values.goalMode === "smart" && (await lock.owned());
-  };
   const module = registerGoals(server, {
-    sources: c4Sources(enabled),
     folder,
     owned: lock.owned,
     async settings() {
@@ -22,11 +16,7 @@ export default function activate(server: PluginServerContext) {
       return snapshot.status === "ready" ? snapshot.values : { goalMode: "off" };
     },
   });
-  const link = linkC4(server, module.goals, enabled, module.refresh, module.setC4Available);
-  const unsubscribe = settings.subscribe(() => {
-    link.reset();
-    module.goals.changedSettings();
-  });
+  const unsubscribe = settings.subscribe(() => module.goals.changedSettings());
   server.addHook("agent.open.before", async ({ request }, { paseo }) => {
     module.useHost(paseo);
     if (request.background || request.purpose === "history" || !eligible(request.labels, request.metadata)) return;
@@ -42,7 +32,6 @@ export default function activate(server: PluginServerContext) {
   server.addHook("agent.archive.after", async ({ agent }) => module.close(agent.id));
   return () => {
     unsubscribe();
-    link.stop();
     module.stop();
     lock.close();
   };

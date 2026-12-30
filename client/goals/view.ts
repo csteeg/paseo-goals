@@ -1,6 +1,5 @@
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
-import { storySession } from "../../shared/goals/story-session.ts";
-import { personalSession } from "../../shared/goals/routing.ts";
+import { eligible } from "../../shared/goals/routing.ts";
 import { goalProgress, goalQuestion, goalStateLabel } from "../../shared/goals/display.ts";
 import type { GoalAction, GoalSummary } from "../../shared/goals/model.ts";
 
@@ -27,11 +26,10 @@ export function forAgent(goals: GoalSummary[], agentId: string) {
 
 type Session = Pick<PluginAgentSnapshot, "hostId" | "workspaceId" | "background" | "parentAgentId" | "status" | "labels" | "metadata">;
 
-export function sessionKind(agent: Session, hostId: string, workspaceId: string) {
+export function goalSession(agent: Session, hostId: string, workspaceId: string) {
   if (agent.hostId !== hostId || agent.workspaceId !== workspaceId || agent.background || agent.parentAgentId || agent.status === "closed")
-    return null;
-  if (personalSession(agent.labels, agent.metadata)) return "personal";
-  return storySession(agent.labels, agent.metadata) ? "story" : null;
+    return false;
+  return eligible(agent.labels, agent.metadata);
 }
 
 export function actionPoint(goal: GoalSummary) {
@@ -39,7 +37,6 @@ export function actionPoint(goal: GoalSummary) {
   if (goal.stale || goal.state === "conflict") return { label: goalStateLabel(goal), kind: "status" } as const;
   if (goal.nativeStart === "failed") return { label: "Not started", kind: "blocked" } as const;
   if (goal.state === "pending") return null;
-  if (goal.scopeChange) return { label: "Review changes", kind: "review" } as const;
   if (goalQuestion(goal)) return { label: "Needs input", kind: "question" } as const;
   if (goal.state === "blocked" || goal.state === "limited") return { label: goalStateLabel(goal), kind: "blocked" } as const;
   if (goal.state === "review") return { label: "Needs review", kind: "review" } as const;
@@ -71,18 +68,6 @@ export function sessionStatus(goal?: GoalSummary) {
   const basis = goal.state === "verified" ? "" : " of criteria confirmed";
   const progress = percent === null ? "" : percent + "%" + basis;
   return { percent, title: ["Goal", state, notice !== state && notice, progress].filter(Boolean).join(" · ") };
-}
-
-/** Account for duplicates and reordering without suggesting unchanged criteria have disappeared. */
-export function criteriaDiff(before: string[], after: string[]) {
-  const added = after.slice();
-  const removed = before.filter((item) => {
-    const i = added.indexOf(item);
-    if (i === -1) return true;
-    added.splice(i, 1);
-    return false;
-  });
-  return [...removed.map((text) => "− " + text), ...added.map((text) => "+ " + text)];
 }
 
 export function released(goal: GoalSummary) {

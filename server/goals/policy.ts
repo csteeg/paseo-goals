@@ -1,10 +1,4 @@
 import type { GoalAction, GoalMode } from "../../shared/goals/model.ts";
-import { personalSession } from "../../shared/goals/routing.ts";
-import { storySession, targetOf } from "../../shared/goals/story-session.ts";
-export { targetOf };
-export function eligible(labels: Readonly<Record<string, string>>, metadata: Readonly<Record<string, unknown>>) {
-  return personalSession(labels, metadata) || storySession(labels, metadata);
-}
 export const toolName = "paseo_goal";
 export function agentAllowed(mode: GoalMode, a: GoalAction["kind"]) {
   return mode === "smart" && ["create", "step", "evidence", "evidenceBatch", "verify"].includes(a);

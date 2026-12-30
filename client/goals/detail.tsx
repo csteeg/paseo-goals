@@ -16,13 +16,12 @@ type Palette = PluginSurfaceProps["theme"]["colors"];
 import { Action, Field, row, type Controls } from "./controls.tsx";
 import { GoalEditor } from "./editor.tsx";
 import { useGoalFeed, useGoals } from "./use-goals.ts";
-import { changeTarget, criteriaDiff, forAgent, goalControls, released, terminal } from "./view.ts";
+import { changeTarget, forAgent, goalControls, released, terminal } from "./view.ts";
 import { ModePicker } from "./mode.tsx";
 
 const date = (at: string) => new Date(at).toLocaleString("en-GB");
 const duration = (seconds: number) => (seconds < 60 ? Math.floor(seconds) + " s" : Math.floor(seconds / 60) + " min");
 const status = { open: "Open", reported: "Reported by agent", confirmed: "Confirmed", failed: "Failed", stale: "Recheck" };
-const origin = { story: "Story", user: "Request", ci: "CI" };
 const removeIcons: Record<ReturnType<typeof goalControls>["removeLabel"], string> = {
   "Clear native goal": "Eraser",
   "Delete history": "Trash2",
@@ -58,9 +57,7 @@ function Evidence({
           : c.foregroundMuted;
   return (
     <View style={{ padding: 12, borderColor: c.border, borderWidth: 1, borderRadius: 8, gap: 6, backgroundColor: c.surface1 }}>
-      <Text style={{ color: tone, fontWeight: "600", fontSize: 12 }}>
-        {origin[criterion.source]} · {status[criterion.status]}
-      </Text>
+      <Text style={{ color: tone, fontWeight: "600", fontSize: 12 }}>{status[criterion.status]}</Text>
       <Text selectable style={{ color: c.foreground }}>
         {criterion.text}
       </Text>
@@ -76,7 +73,6 @@ function Evidence({
         </Text>
       )}
       {(writable || rejectOnly) &&
-        criterion.source !== "ci" &&
         (edit ? (
           <View style={{ gap: 8 }}>
             <Field c={c} label="What did you check?" value={note} set={setNote} multi max={600} />
@@ -120,32 +116,6 @@ function Evidence({
             />
           </View>
         ))}
-    </View>
-  );
-}
-
-function StoryChanges({ goal, c, busy, submit, writable }: { goal: Detail; writable: boolean } & Controls) {
-  if (!goal.incoming) return null;
-  const story = goal.criteria.filter((item) => item.source === "story").map((item) => item.text);
-  return (
-    <View style={{ borderRadius: 8, borderWidth: 1, borderColor: c.statusWarning, padding: 12, gap: 8 }}>
-      {goal.incoming && (
-        <>
-          <Text style={{ color: c.statusWarning, fontWeight: "600" }}>Story updated</Text>
-          <Text selectable style={{ color: c.foreground }}>
-            {criteriaDiff(story, goal.incoming).join("\n") || "The order of the criteria has changed."}
-          </Text>
-          {writable && goal.state !== "limited" && (
-            <Action
-              c={c}
-              label="Use updated story criteria"
-              icon="Check"
-              disabled={busy}
-              onPress={() => void submit({ kind: "acceptSource" })}
-            />
-          )}
-        </>
-      )}
     </View>
   );
 }
@@ -205,7 +175,7 @@ function RecordView({
   const final = terminal(goal);
   const actions = goalControls(goal, data.writable, data.nativeAvailable, data.nativeCanQueue);
   const writable = actions.mutable;
-  const canReview = writable && !goal.incoming && goal.state !== "limited";
+  const canReview = writable && goal.state !== "limited";
   const result = completion(goal);
   const canConfirm = !goal.stale && (goal.scope.requiresCode === false || !!goal.head);
   const verifyLabel = goal.scope.requiresCode === false ? "Recheck" : "Recheck code";
@@ -216,7 +186,7 @@ function RecordView({
     <>
       <View style={{ gap: 5 }}>
         <Text style={muted}>
-          {goal.story ? "AB#" + goal.story.id : "Personal"} · {goal.provider}
+          {goal.provider}
           {!goal.native && !goal.nativeStart && ["paused", "blocked", "review"].includes(goal.state) && " · Tracking only"}
           {goal.seconds != null && " · " + duration(goal.seconds)}
         </Text>
@@ -234,7 +204,7 @@ function RecordView({
           {goal.stale ? goalStateLabel(goal) + " · Last update" : "Updated"} · {date(goal.updatedAt)}
         </Text>
       </View>
-      {goal.state === "draft" && !goal.stale && !goal.incoming ? (
+      {goal.state === "draft" && !goal.stale ? (
         <View style={{ gap: 8 }}>
           <Text style={{ color: c.foregroundMuted }}>
             {goal.nativeStart === "failed" ? "Draft saved. No native command was sent. " : "Draft only. "}
@@ -271,7 +241,6 @@ function RecordView({
           {goal.state === "limited" ? "Check the provider limit." : "Check the blocker in the original session."}
         </Text>
       )}
-      <StoryChanges goal={goal} writable={writable && !final} c={c} busy={busy} submit={submit} />
       <Question
         mode={decisionMode}
         key={JSON.stringify([goal.id, goal.question])}
@@ -338,11 +307,6 @@ function RecordView({
           Commit {goal.head}
         </Text>
       )}
-      {!!goal.prUrl && (
-        <Text selectable style={muted}>
-          {goal.prUrl}
-        </Text>
-      )}
       {actions.verify && goal.scope.requiresCode !== false && !goal.head && goal.state !== "draft" && goal.id !== "observed" && (
         <Text style={{ color: c.foregroundMuted }}>
           Commit your changes and make sure the working tree is clean. Then select {verifyLabel}.
@@ -358,7 +322,7 @@ function RecordView({
           busy={busy}
           canConfirm={canConfirm}
           writable={canReview && goal.state !== "draft"}
-          rejectOnly={data.writable && !goal.story && goal.state === "verified"}
+          rejectOnly={data.writable && goal.state === "verified"}
         />
       ))}
       <Action c={c} label={request ? "Hide request" : "Show request"} icon="History" onPress={() => setRequest(!request)} />
@@ -450,7 +414,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
   const newAllowed = data.writable && !id && (!goal || released(goal));
   const checkNative =
     data.nativeRequired && !data.nativeAvailable && !data.nativeCanQueue && (!goal || goal.state === "draft" || newAllowed);
-  const draftCheck = checkNative && goal?.state === "draft" && !goal.stale && !goal.incoming;
+  const draftCheck = checkNative && goal?.state === "draft" && !goal.stale;
   const form = editing && newAllowed;
   const controls = { c, busy: busy || details.isError, submit };
   return (
@@ -474,7 +438,6 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
         <GoalEditor
           key={goal?.id ?? "new"}
           {...controls}
-          linked={!!data.linked}
           native={data.nativeAvailable}
           canQueue={data.nativeCanQueue}
           nativeRequired={data.nativeRequired}

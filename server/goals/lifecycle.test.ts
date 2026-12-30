@@ -15,7 +15,8 @@ import type { GoalAction, GoalDetail, GoalScope } from "../../shared/goals/model
 import { Goals, type GoalDeps } from "./service.ts";
 import { NativeNotReady, type NativeCommand, type NativeSnapshot } from "./provider.ts";
 
-import { eligible, agentAllowed, targetOf } from "./policy.ts";
+import { agentAllowed } from "./policy.ts";
+import { eligible } from "../../shared/goals/routing.ts";
 import { registerGoals } from "./integration.ts";
 import type { PluginServerContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 
@@ -25,23 +26,14 @@ const scope: GoalScope = {
   objective: "Herstel het filter",
   constraints: "Geen PR aanmaken",
   criteria: ["Desktop", "Mobiel"],
-  checkPr: false,
   requiresCode: true,
 };
 const start: GoalAction = { kind: "create", scope, original: "Los het op. Geen PR aanmaken." };
-const url = "https://github.com/example-org/test/pull/42";
 async function fixture(t: TestContext, provider = "codex") {
-  const folder = await mkdtemp(join(tmpdir(), "c4-goal-"));
+  const folder = await mkdtemp(join(tmpdir(), "paseo-goals-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const settings = { ...DEFAULT_SETTINGS, goalMode: "smart" as const };
-  const work = { Id: 7, Organization: "example-org", Project: "Test", LinkedPrUrls: [url] };
-  const row = { Url: url, State: "open", HeadSha: "a", Checks: "passing" };
-  const snapshot = {
-    workItems: { data: { Items: [work], Parents: [] }, stale: false },
-    myPullRequests: { data: [row], at: new Date().toISOString(), stale: false },
-    reviewCandidates: { data: [], stale: false },
-  };
-  const agent = { provider, cwd: folder, workspaceId: "ws", labels: { "c4-target": "AB#88" } as Record<string, string>, metadata: {} };
+  const agent = { provider, cwd: folder, workspaceId: "ws", labels: {} as Record<string, string>, metadata: {} };
   const p = { agents: { ref: (id: string) => ({ refresh: async () => ({ agent: { ...agent, id } }) }) } } as unknown as Paseo;
   const sent: NativeCommand[] = [];
   const n: NativeSnapshot = {
@@ -55,21 +47,11 @@ async function fixture(t: TestContext, provider = "codex") {
     objective: null,
     seconds: null,
   };
-  const facts = { head: "a" as string | null, source: { revision: 1, criteria: ["Eis"] }, owner: true };
-  const storyKeyFor = (id: number | null) =>
-    id === work.Id && snapshot.workItems.data.Items.length === 1 ? { id, organization: work.Organization, project: work.Project } : null;
+  const facts = { head: "a" as string | null, owner: true };
   const deps: GoalDeps = {
     folder,
     settings: async () => settings,
     owned: async () => facts.owner,
-    sources: {
-      resolve: (id) => storyKeyFor(id),
-      checks: (key, locked) =>
-        key && (!locked || locked === row.Url)
-          ? { url: row.Url, head: row.HeadSha, checks: row.Checks, at: snapshot.myPullRequests.at }
-          : null,
-      story: async () => facts.source,
-    },
     read: async () => ({ ...n }),
     checkout: async () => facts.head,
     change: async (_p, _id, _expected, cmd, guard) => {
@@ -98,7 +80,7 @@ async function fixture(t: TestContext, provider = "codex") {
     current = (await goals.read(p, "a")).goal;
     return current!;
   }
-  return { goals, deps, facts, p, n, sent, agent, apply, refresh, row, snapshot, settings };
+  return { goals, deps, facts, p, n, sent, agent, apply, refresh, settings };
 }
 
 test("G02/06/09: collect evidence and reload", async (t) => {
@@ -168,84 +150,6 @@ test("G13: agent cannot self-confirm, zero criteria rejected, provider completio
   assert.equal(f.n.state, "none");
   assert.equal((await f.goals.change(f.p, { agentId: "a", requestId: "new", revision: 0, action: start })).goal?.state, "active");
 });
-test("G14: PR evidence checks linked head and checkout, regresses on new code even after verification", async (t) => {
-  const f = await fixture(t);
-  f.agent.labels["c4-target"] = "AB#7";
-  const g = await f.apply({ ...start, scope: { ...scope, criteria: [], checkPr: true } });
-  assert.equal(g.confirmed, 1);
-  assert.equal(g.total, 2);
-  await assert.rejects(
-    f.apply({ kind: "evidenceBatch", items: g.criteria.map((c) => ({ criterionId: c.id, note: "Manual claim" })) }),
-    /manually/,
-  );
-  await f.apply({ kind: "confirm", criterionId: g.criteria[0]!.id, note: "Lokaal gecontroleerd" });
-  f.n.state = "complete";
-  assert.equal((await f.refresh()).state, "verified");
-  f.facts.head = "b";
-  const next = await f.refresh();
-  assert.equal(next.state, "review");
-  assert.equal(next.confirmed, 0);
-  f.row.HeadSha = "b";
-  f.row.Checks = "failing";
-  assert.equal((await f.refresh()).criteria[1]!.status, "failed");
-  f.row.Checks = "passing";
-  f.facts.head = null;
-  assert.equal((await f.refresh()).confirmed, 0);
-});
-test("Repeated story criteria keep distinct evidence and stable IDs across refresh and reload", async (t) => {
-  const f = await fixture(t, "local");
-  f.agent.labels["c4-target"] = "AB#7";
-  f.facts.source.criteria = ["Eis", "Eis", " Extra "];
-  const goal = await f.apply({ ...start, scope: { ...scope, criteria: ["Extra"] } });
-  const ids = goal.criteria.map((c) => c.id);
-  assert.equal(goal.total, 3);
-  assert.equal(new Set(ids).size, 3);
-  const refreshed = await f.refresh();
-  assert.deepEqual(
-    refreshed.criteria.map((c) => c.id),
-    ids,
-  );
-  assert.equal(refreshed.revision, goal.revision);
-  const confirmed = await f.apply({ kind: "confirm", criterionId: ids[1]!, note: "Checked the second occurrence" });
-  assert.equal(confirmed.confirmed, 1);
-  const restored = (await new Goals(f.deps).read(f.p, "a")).goal!;
-  assert.deepEqual(restored.criteria, confirmed.criteria);
-  assert.equal(restored.criteria[0]!.status, "open");
-});
-test("G14: never accept a newer criterion than the one shown to the user", async (t) => {
-  const f = await fixture(t);
-  f.agent.labels["c4-target"] = "AB#7";
-  await f.apply(start);
-  f.facts.source = { revision: 2, criteria: ["Nieuwe eis"] };
-  const updated = await f.apply({ kind: "verify" });
-  assert.deepEqual(updated.incoming, ["Nieuwe eis"]);
-  f.facts.source = { revision: 3, criteria: ["Andere eis"] };
-  await assert.rejects(f.apply({ kind: "acceptSource" }));
-  assert.deepEqual((await f.refresh()).incoming, ["Andere eis"]);
-  const result = await f.apply({ kind: "acceptSource" });
-  assert.equal(result.criteria[0]?.text, "Andere eis");
-  assert.ok(!f.n.objective?.includes("Andere eis"));
-});
-test("G11/12: ambiguous id and mismatched metadata refuse a target, first owner stays on updates", async (t) => {
-  const f = await fixture(t, "local");
-  f.agent.labels["c4-target"] = "AB#7";
-  assert.equal(targetOf(f.agent.labels, { "c4.workItem": 8 }), null);
-  const first = await f.apply(start);
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  await f.goals.change(f.p, { agentId: "b", requestId: "other", revision: 0, action: start });
-  await f.apply({ kind: "step", step: "In progress", question: null });
-  assert.equal(f.goals.planOwner(7, "b", first.story), false);
-  assert.equal(f.goals.planOwner(7, "a", first.story), true);
-  const restored = new Goals(f.deps);
-  await restored.init();
-  assert.equal(restored.planOwner(7, "a", first.story), true);
-  f.snapshot.workItems.data!.Items.push({ ...f.snapshot.workItems.data!.Items[0]!, Organization: "other" });
-  assert.equal(f.deps.sources?.resolve(7), null);
-  assert.ok(first.story);
-  assert.equal(restored.planOwner(7, "a", { ...first.story, organization: "other" }), false);
-  assert.equal(restored.planOwner(7, "a", { ...first.story, project: "Other" }), false);
-  assert.equal((await f.refresh()).stale, true);
-});
 test("G08/10: Off and conflicts cannot inject, stale tools cannot change or approve goals", async (t) => {
   const f = await fixture(t);
   assert.equal(agentAllowed("off", "create"), false);
@@ -270,7 +174,7 @@ test("G08/10: Off and conflicts cannot inject, stale tools cannot change or appr
   await assert.rejects(module.goals.change(f.p, { agentId: "a", requestId: "stale", revision: 0, action: start }));
   module.stop();
 });
-test("G15: local-only works without ADO, secret values are rejected, changed native target is not cleared", async (t) => {
+test("G15: local-only works without a provider, secret values are rejected, changed native target is not cleared", async (t) => {
   const f = await fixture(t, "local");
   await assert.rejects(f.apply({ ...start, original: "password=never-save-this" }));
   const g = await f.apply(start);
@@ -331,7 +235,6 @@ test("G08: actual tool schemas, direct calls, session identity and reopening", a
     assert.ok(!read.isError, read.text);
     const help = JSON.parse(read.text!).instructions;
     assert.match(help, /kind:"create"/);
-    assert.match(help, /C4 supplies/);
     assert.doesNotMatch(help, /evidenceBatch/);
     assert.ok(!tool.input.safeParse({ action: { kind: "revise", scope, reason: "New requirement" } }).success);
     assert.ok(!tool.input.safeParse({ action: { kind: "answer", answer: "yes" } }).success);
@@ -362,28 +265,9 @@ test("G15: a single damaged record does not hide unrelated healthy goals", async
   assert.equal(res.goal?.id, g.id);
   assert.ok(res.message);
   assert.equal((await restored.read(f.p, "b")).writable, false);
-  assert.equal(restored.planOwner(7, "b", { id: 7, organization: "example-org", project: "Test" }), false);
 });
-test("An older story snapshot cannot authorize confirmation or replace current requirements", async (t) => {
+test("G14: a good read of the checkout cannot clear uncertainty about native completion", async (t) => {
   const f = await fixture(t);
-  f.agent.labels["c4-target"] = "AB#7";
-  f.facts.source = { revision: 2, criteria: ["Current"] };
-  const goal = await f.apply({ ...start, scope: { ...scope, criteria: [] } });
-  const confirm = { kind: "confirm", criterionId: goal.criteria[0]!.id, note: "Checked" } as const;
-  f.facts.source = { revision: 1, criteria: ["Earlier"] };
-  const stale = await f.apply({ kind: "verify" });
-  assert.equal(stale.stale, true);
-  assert.equal(stale.storyRevision, 2);
-  assert.deepEqual(stale.criteria, goal.criteria);
-  assert.equal((await f.refresh()).stale, true);
-  await assert.rejects(f.apply(confirm));
-  f.facts.source = { revision: 2, criteria: ["Current"] };
-  assert.equal((await f.apply({ kind: "verify" })).stale, false);
-  assert.equal((await f.apply(confirm)).confirmed, 1);
-});
-test("G14: a good Azure read cannot clear uncertainty about native completion", async (t) => {
-  const f = await fixture(t);
-  f.agent.labels["c4-target"] = "AB#7";
   const g = await f.apply(start);
   f.n.state = "unknown";
   assert.equal((await f.apply({ kind: "verify" })).stale, true);
@@ -412,7 +296,7 @@ test("G09: the successful turn starts the queued goal once, a cancelled turn doe
   }
 });
 
-test("Only a bound interactive story belongs to this integration, regardless of load order", async (t) => {
+test("A malformed work item label gets no tool, a work item chat does", async (t) => {
   const f = await fixture(t);
   const module = registerGoals({ addHook: () => {}, handle: () => {} } as unknown as PluginServerContext, f.deps);
   t.after(module.stop);
@@ -434,39 +318,17 @@ test("Only a bound interactive story belongs to this integration, regardless of 
   assert.equal(await module.opening({ ...story, tools: [{ ...opening!.tool, name: "paseo_goal" }] }, true), undefined);
   assert.equal(f.sent.length, 0);
 });
-test("An old tool cannot read evidence after a reopen, workspace switch or work item change", async (t) => {
+test("An old tool cannot read evidence after a reopen or a thread change", async (t) => {
   const f = await fixture(t, "local");
-  f.agent.labels["c4-target"] = "AB#7";
   await f.apply(start);
   const old = { nonce: f.goals.opened("a", false), mode: "smart" as const };
   assert.ok((await f.goals.read(f.p, "a", undefined, old)).goal);
   const next = { nonce: f.goals.opened("a", false), mode: "smart" as const };
   await assert.rejects(f.goals.read(f.p, "a", undefined, old));
-  f.agent.labels["c4-target"] = "AB#8";
-  await assert.rejects(f.goals.read(f.p, "a", undefined, next));
-  f.agent.labels["c4-target"] = "AB#7";
   f.n.threadId = "replacement";
   await assert.rejects(f.goals.read(f.p, "a", undefined, next));
   assert.equal((await f.goals.read(f.p, "a")).goal?.state, "conflict");
 });
-test("A reassigned story cannot mutate old evidence or dispatch queued native work", async (t) => {
-  const f = await fixture(t);
-  f.agent.labels["c4-target"] = "AB#7";
-  const via = { nonce: f.goals.opened("a", false), mode: "smart" as const };
-  const g = (await f.goals.change(f.p, { agentId: "a", revision: 0, requestId: "initial", action: start }, via)).goal!;
-  f.agent.labels["c4-target"] = "AB#8";
-  await assert.rejects(
-    f.goals.change(
-      f.p,
-      { agentId: "a", id: g.id, revision: g.revision, requestId: "write", action: { kind: "step", step: "changed", question: null } },
-      via,
-    ),
-  );
-  assert.equal(f.goals.summaries()[0]?.revision, g.revision);
-  await f.goals.afterTurn(f.p, "a", true).catch(() => {});
-  assert.equal(f.sent.length, 0);
-});
-
 test("Claude starts once on a late idle event and never reports a queued goal as running", async (t) => {
   const f = await fixture(t, "claude");
   const engine = registerGoals({ addHook() {}, handle() {} } as unknown as PluginServerContext, f.deps);

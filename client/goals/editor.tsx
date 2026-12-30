@@ -3,7 +3,7 @@ import { Pressable, Text, View } from "react-native";
 import { goalScope, type GoalScope } from "../../shared/goals/model.ts";
 import { Action, Field, row, type Controls } from "./controls.tsx";
 
-const initial: GoalScope = { title: "", objective: "", constraints: "", checkPr: false, criteria: [], requiresCode: true };
+const initial: GoalScope = { title: "", objective: "", constraints: "", criteria: [], requiresCode: true };
 
 export function GoalEditor({
   c,
@@ -13,9 +13,7 @@ export function GoalEditor({
   native,
   nativeRequired,
   canQueue,
-  linked,
 }: {
-  linked: boolean;
   cancel: () => void;
   native: boolean;
   nativeRequired?: boolean;
@@ -25,26 +23,12 @@ export function GoalEditor({
   const [scope, setScope] = useState(initial);
   const change = (patch: Partial<GoalScope>) => setScope({ ...scope, ...patch });
   const parsed = goalScope.safeParse(scope);
-  const empty = !scope.criteria.length && !scope.checkPr;
+  const empty = !scope.criteria.length;
   const save = async () => {
     if (!parsed.success) return;
     if (await submit({ kind: "create", scope: parsed.data, original: parsed.data.objective })) cancel();
   };
-  const check = (key: "checkPr" | "requiresCode", label: string) => {
-    const checked = scope[key] ?? true;
-    return (
-      <Pressable
-        accessibilityRole="checkbox"
-        accessibilityState={{ checked }}
-        onPress={() => change({ [key]: !checked })}
-        style={{ paddingVertical: 6 }}
-      >
-        <Text style={{ color: c.foreground }}>
-          {checked ? "☑" : "☐"} {label}
-        </Text>
-      </Pressable>
-    );
-  };
+  const requiresCode = scope.requiresCode ?? true;
   return (
     <View style={{ gap: 10 }}>
       <Text accessibilityRole="header" style={{ color: c.foreground, fontSize: 16, fontWeight: "700" }}>
@@ -85,8 +69,14 @@ export function GoalEditor({
         <Action c={c} label="Add criterion" icon="Plus" onPress={() => change({ criteria: [...scope.criteria, ""] })} />
       )}
 
-      {linked && check("checkPr", "Require all checks on the linked PR to pass")}
-      {check("requiresCode", "Tie evidence to a clean Git commit")}
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: requiresCode }}
+        onPress={() => change({ requiresCode: !requiresCode })}
+        style={{ paddingVertical: 6 }}
+      >
+        <Text style={{ color: c.foreground }}>{requiresCode ? "☑" : "☐"} Tie evidence to a clean Git commit</Text>
+      </Pressable>
       <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>Turn this off only for tasks that do not change code.</Text>
       {(!parsed.success || empty) && (
         <Text style={{ color: c.foregroundMuted }}>Enter a title, an outcome and at least one criterion.</Text>

@@ -2,14 +2,14 @@ import { setTimeout as wait } from "node:timers/promises";
 import { decision } from "../../shared/goals/activity.ts";
 import { waitForIdle } from "./idle.ts";
 import { isDeepStrictEqual } from "node:util";
-import { goalToolNames } from "../../shared/goals/routing.ts";
 import { defineAgentTool, type PluginServerContext, type PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import type { Host as Paseo } from "./ports.ts";
 import { goalChange, goalFile, goalRead, goalsWatch } from "../../shared/rpc/goals.ts";
 import { evidenceBatch, goalAction, type GoalMode } from "../../shared/goals/model.ts";
 import { openingPrompt, toolInstructions } from "./instructions.ts";
-import { eligible, toolName, targetOf } from "./policy.ts";
+import { toolName } from "./policy.ts";
+import { eligible, goalToolNames } from "../../shared/goals/routing.ts";
 import { Goals, reason, type GoalDeps } from "./service.ts";
 import { terminal, requireGoal } from "./state.ts";
 
@@ -41,7 +41,7 @@ function toolInput() {
     }),
   );
 }
-function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string, settings: GoalDeps["settings"], linked: boolean) {
+function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string, settings: GoalDeps["settings"]) {
   return defineAgentTool({
     name: toolName,
     description: "Goals. First action.kind=read.",
@@ -67,7 +67,7 @@ function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string, sett
         const creating = action.kind === "create";
         const result = {
           mode: reply.mode,
-          instructions: toolInstructions(reply, action.kind, linked, id, revision),
+          instructions: toolInstructions(reply, action.kind, id, revision),
           whileWaiting:
             g?.question && !g.stale && (g.state === "active" || g.state === "blocked")
               ? decision((await settings()).decisionMode ?? "independent", g)
@@ -81,7 +81,7 @@ function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string, sett
                 revision: g.revision,
                 state: g.state,
                 scope: full ? g.scope : undefined,
-                criteria: full ? g.criteria : creating ? g.criteria.map(({ id, text, source }) => ({ id, text, source })) : undefined,
+                criteria: full ? g.criteria : creating ? g.criteria.map(({ id, text }) => ({ id, text })) : undefined,
                 step: full ? g.step : undefined,
                 report: full ? g.report : undefined,
                 question: full ? g.question : (g.question ?? undefined),
@@ -92,7 +92,6 @@ function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string, sett
                 nativeActive: g.native && !g.stale && g.state === "active",
                 nativeStart: g.nativeStart,
                 stale: g.stale,
-                scopeChange: !!g.incoming,
               }
             : null,
         };
@@ -116,39 +115,7 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
   const goals = new Goals(deps);
   const timers = new Map<string, AbortController>();
   let closed = false;
-  let c4Available = false;
   let host: Paseo | undefined;
-  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
-  let workChanged = false;
-  let refreshing = false,
-    queued = false;
-  function refresh(stories: boolean) {
-    if (!host || closed) return;
-    workChanged ||= stories;
-    if (refreshing) {
-      queued = true;
-      return;
-    }
-    if (refreshTimer) return;
-    refreshTimer = setTimeout(() => {
-      refreshTimer = undefined;
-      const check = workChanged;
-      workChanged = false;
-      if (!host || closed) return;
-      refreshing = true;
-      void goals
-        .updateSources(host, check)
-        .catch(() => {})
-        .finally(() => {
-          refreshing = false;
-          if (queued) {
-            queued = false;
-            refresh(workChanged);
-          }
-        });
-    }, 150);
-    refreshTimer.unref?.();
-  }
   server.handle(goalFile, ({ agentId, id, name }, { paseo }) => rpc(() => goals.file(paseo, agentId, id, name)));
   server.handle(goalRead, ({ agentId, id }, { paseo }) => rpc(() => goals.read(paseo, agentId, id)));
   server.handle(goalChange, (input, { paseo }) =>
@@ -173,7 +140,7 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
       const last = sessions.get(g.agentId);
       if (!last || (terminal(last) && !terminal(g))) sessions.set(g.agentId, g);
     }
-    return { board: { goals: list, c4Available }, sessions };
+    return { board: { goals: list }, sessions };
   }
   let feed: ReturnType<typeof snapshot> | undefined;
   goals.listen(() => {
@@ -201,7 +168,6 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
               const goal = event.sessions.get(agentId);
               const row = {
                 goals: goal ? [goal] : [],
-                c4Available: event.board.c4Available,
                 result: goal ? goals.result(goal.id) : undefined,
               };
               if (!isDeepStrictEqual(row, last)) {
@@ -237,22 +203,17 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
       return;
     }
     const settings = await deps.settings();
-    const target = targetOf(request.labels, request.metadata);
-    if (target !== null && (!deps.sources || (deps.sources.prepare && !(await deps.sources.prepare(target))))) {
-      close(request.agentId);
-      return;
-    }
     const passive = request.reason === "import" || request.tools.some((t) => goalToolNames.has(t.name));
     cancel(request.agentId);
     const nonce = goals.opened(request.agentId, passive);
     const mode = goals.mode(request.agentId, settings);
     if (mode === "off" || goals.readOnly(request.agentId)) return;
     if (host && request.reason === "resume" && request.purpose === "interactive") {
-      const start = await goals.recoverUnsent(request, target, nonce, mode).catch(() => undefined);
+      const start = await goals.recoverUnsent(request, nonce, mode).catch(() => undefined);
       if (start && !closed && goals.queuedStart(request.agentId) === start) schedule(host, request.agentId, true, start);
     }
     return {
-      tool: tool(goals, request.agentId, mode, nonce, deps.settings, target !== null),
+      tool: tool(goals, request.agentId, mode, nonce, deps.settings),
       prompt: openingPrompt,
     };
   }
@@ -302,12 +263,6 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
   }
   return {
     goals,
-    refresh,
-    setC4Available(available: boolean) {
-      if (c4Available === available) return;
-      c4Available = available;
-      goals.notify();
-    },
     useHost: (p: Paseo) => {
       host = p;
     },
@@ -316,7 +271,6 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
     close,
     stop: () => {
       closed = true;
-      clearTimeout(refreshTimer);
       host = undefined;
       for (const id of timers.keys()) cancel(id);
       goals.stop();

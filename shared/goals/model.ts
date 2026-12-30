@@ -3,11 +3,6 @@ import { z } from "zod";
 export const goalMode = z.enum(["off", "smart"]);
 export type GoalMode = z.infer<typeof goalMode>;
 const text = (size: number) => z.string().trim().min(1).max(size);
-export const storyKey = z.object({ organization: text(50), project: text(200), id: z.number().int().positive() });
-export type StoryKey = z.infer<typeof storyKey>;
-export function sameStory(a: StoryKey, b: StoryKey) {
-  return a.id === b.id && a.organization.toLowerCase() === b.organization.toLowerCase() && a.project === b.project;
-}
 export const goalSummary = z.object({
   id: text(200),
   agentId: text(200),
@@ -18,7 +13,6 @@ export const goalSummary = z.object({
   confirmed: z.number(),
   total: z.number(),
   updatedAt: z.string(),
-  story: storyKey.nullable(),
   step: z.string(),
   question: z.string().nullable(),
   stale: z.boolean(),
@@ -36,7 +30,6 @@ export const resultCard = z.object({
 });
 export type ResultCard = z.infer<typeof resultCard>;
 export const liveGoal = goalSummary.extend({
-  scopeChange: z.boolean().optional(),
   reported: z.number().int().nonnegative().optional(),
 });
 export type GoalSummary = z.infer<typeof liveGoal>;
@@ -45,14 +38,12 @@ export const goalScope = z.object({
   objective: text(1800),
   constraints: z.string().trim().max(800),
   criteria: z.array(text(800)).max(30),
-  checkPr: z.boolean(),
   requiresCode: z.boolean().optional(),
 });
 export type GoalScope = z.infer<typeof goalScope>;
 export const criterion = z.object({
   id: text(80),
   text: text(4000),
-  source: z.enum(["story", "user", "ci"]),
   status: z.enum(["open", "reported", "confirmed", "failed", "stale"]),
   note: z.string(),
   at: z.string(),
@@ -72,9 +63,6 @@ export const goalDetail = goalSummary.extend({
   scope: goalScope,
   original: z.string(),
   criteria: z.array(criterion),
-  storyRevision: z.number().nullable(),
-  incoming: z.array(z.string()).nullable(),
-  prUrl: z.string().nullable(),
   head: z.string().nullable(),
   message: z.string(),
   seconds: z.number().nullable(),
@@ -99,7 +87,7 @@ export const goalAction = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("answer"), answer: text(600) }),
   z.object({ kind: z.literal("mode"), mode: goalMode.nullable() }),
   z.object({
-    kind: z.enum(["start", "stop", "verify", "finish", "acceptSource", "delete"]),
+    kind: z.enum(["start", "stop", "verify", "finish", "delete"]),
   }),
 ]);
 export type GoalAction = z.infer<typeof goalAction>;

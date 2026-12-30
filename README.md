@@ -25,7 +25,7 @@ There are two modes. Choose **Change** under the current mode in a chat to pick 
 Saved settings from earlier versions still load: Monitor becomes Off, and Manual, Suggest and Always become Smart.
 
 - The plugin adds a tool and instructions to eligible chats. It leaves the original message intact. A native start sends a separate `/goal` command to an idle agent. There is no independent scheduler or extra model call for every message.
-- The coupling with the native goal is one way. The plugin starts it, reads its status and clears it with **Stop**. A goal cannot be changed: stop it and start a new one. A goal you pause or resume by hand is followed. One you change or clear by hand shows as a conflict, which **Unlink locally** removes.
+- The coupling with the native goal is one way. The plugin starts it, reads its status and clears it with **Stop**. A goal cannot be changed: stop it and start a new one. A goal you pause or resume by hand is followed. One you change or clear by hand shows as a conflict, which **Unlink locally** removes. If Claude had already ended the goal, `/goal clear` or `/goal reset` closes it here too at the next status check.
 - A Claude goal ends with a stop clause: Claude Code may end it while the only work left waits on a person. The goal then shows as blocked. After answering, use **Finish work**: the goal goes to review and closes once every criterion has evidence.
 - The agent reports evidence. A finished goal with evidence for every criterion closes as **Done**, and you can still reject it.
 

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { Goals, type GoalDeps } from "./service.ts";
+import { toolInstructions } from "./instructions.ts";
 import { transcriptGoal } from "./provider-state.ts";
 import { createRecord, recount } from "./state.ts";
 import type { Host, Preferences } from "./ports.ts";
@@ -312,4 +313,81 @@ test("a blocked goal that the provider still holds cannot be finished", async (t
     assert.equal((await f.reply()).canFinish, false);
     await assert.rejects(f.apply({ kind: "finish" }));
   }
+});
+
+test("clearing a goal that Claude had already ended closes it and makes room for a new one", async (t) => {
+  for (const state of ["blocked", "complete"] as const) {
+    const f = await setup(t, "claude");
+    await f.apply(create);
+    Object.assign(f.native, { state, ended: true });
+    assert.equal((await f.read()).state, state === "blocked" ? "blocked" : "review");
+    await assert.rejects(f.apply(create), /already has an open goal/);
+    f.native.cleared = true;
+    await f.idle();
+    const cleared = await f.read();
+    assert.equal(cleared.state, "stopped");
+    assert.equal(cleared.message, "Cleared in Claude Code.");
+    f.native.cleared = undefined;
+    assert.equal((await f.apply(create)).state, "active");
+    assert.deepEqual(f.sent, ["create", "create"]);
+  }
+});
+
+test("a cleared older goal neither closes a waiting start nor confirms it", async (t) => {
+  const f = await setup(t, "claude");
+  await f.apply(create);
+  Object.assign(f.native, { state: "blocked", ended: true, cleared: true });
+  assert.equal((await f.read()).state, "stopped");
+  f.native.busy = true;
+  assert.equal((await f.apply(create)).state, "pending");
+  assert.equal((await f.read()).state, "pending");
+  f.native.busy = false;
+  f.delivery.confirmed = false;
+  await f.idle();
+  assert.equal((await f.read()).state, "pending");
+  assert.deepEqual(f.sent, ["create", "create"]);
+});
+
+test("a blocked or paused goal tells the agent how the user can get another goal", async (t) => {
+  for (const state of ["blocked", "paused"] as const) {
+    const f = await setup(t, "codex");
+    await f.apply(create);
+    f.native.state = state;
+    await f.read();
+    assert.match(toolInstructions(await f.reply(), "read")!, /tell the user to stop it and start a new one/);
+    assert.equal((await f.apply({ kind: "stop" })).state, "stopped");
+    assert.equal((await f.apply(create)).state, "active");
+  }
+});
+
+test("a clear of an ended goal also settles a Stop that was sent but never confirmed", async (t) => {
+  const f = await setup(t, "claude");
+  await f.apply(create);
+  f.delivery.confirmed = false;
+  assert.equal((await f.apply({ kind: "stop" })).state, "pending");
+  Object.assign(f.native, { state: "blocked", ended: true });
+  assert.equal((await f.read()).state, "pending");
+  f.native.cleared = true;
+  assert.equal((await f.read()).state, "stopped");
+});
+
+test("a finished goal with all evidence stays done when it is cleared before the next check", async (t) => {
+  const f = await setup(t, "claude");
+  const g = await f.apply(create);
+  await f.apply(evidence(g));
+  Object.assign(f.native, { state: "complete", ended: true, cleared: true });
+  assert.equal((await f.read()).state, "verified");
+});
+
+test("clearing another goal does not close this one, and a cleared goal takes no more evidence", async (t) => {
+  const other = await setup(t, "claude");
+  await other.apply(create);
+  Object.assign(other.native, { objective: "Something else", state: "blocked", ended: true, cleared: true });
+  assert.equal((await other.read()).state, "conflict");
+
+  const f = await setup(t, "claude");
+  const g = await f.apply(create);
+  Object.assign(f.native, { state: "blocked", ended: true, cleared: true });
+  await assert.rejects(f.apply(evidence(g)), /goal changed/);
+  assert.equal((await f.read()).state, "stopped");
 });

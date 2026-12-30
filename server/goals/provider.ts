@@ -25,6 +25,7 @@ export type NativeSnapshot = {
   reason?: string;
   retryable?: boolean;
   ended?: boolean;
+  cleared?: boolean;
 };
 export type NativeCommand = { kind: "create"; objective: string } | { kind: "clear" };
 
@@ -250,7 +251,7 @@ export async function changeNative(
       const next = await readNative(paseo, agentId);
       if (!sameSession(current, next)) break;
       if (arg === "clear") {
-        if (next.state === "none") return next;
+        if (next.state === "none" || next.cleared) return next;
       } else if (next.state === "active" && next.objective === arg && next.id) return next;
       if (next.state === "unknown" || next.state === "unsupported") break;
     }

@@ -205,12 +205,27 @@ export function observe(g: SavedGoal, n: NativeSnapshot) {
     g.stale = false;
     g.message = "";
   }
+  // The goal had ended and the person cleared what was left, so nobody is waiting for it.
+  if (n.cleared && !g.pending && sameGoal(g, n)) {
+    // Finished work with all its evidence is still done.
+    if (n.state === "complete") g.state = "review";
+    recount(g);
+    if (!terminal(g)) {
+      g.state = "stopped";
+      g.question = null;
+      g.message = "Cleared in Claude Code.";
+    }
+    g.native = false;
+    g.nativeId = null;
+    g.nativeText = null;
+    return;
+  }
   const op = g.pending;
   if (op && !g.dispatched) return;
   if (op) {
     const confirmed =
       op.kind === "clear"
-        ? n.state === "none"
+        ? n.state === "none" || (!!n.cleared && sameGoal(g, n))
         : n.objective === op.objective &&
           !!n.id &&
           n.state !== "none" &&

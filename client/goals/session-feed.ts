@@ -1,12 +1,12 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { useCallback, useSyncExternalStore } from "react";
-import type { GoalSummary, ResultCard } from "../../shared/goals/model.ts";
+import type { GoalSummary } from "../../shared/goals/model.ts";
 import { goalsWatch } from "../../shared/rpc/goals.ts";
 
-type Feed = { goals: GoalSummary[]; result?: ResultCard; c4Available?: boolean };
+type Feed = { goals: GoalSummary[]; c4Available?: boolean };
 const empty: Feed = { goals: [] };
 
-// The pill and the optional chat footer share one subscription per visible session.
+// One subscription per visible session.
 export function sessionFeed(client: PluginClientContext) {
   const sessions = new Map<string, { snapshot: Feed; listeners: Set<() => void>; stop: () => void }>();
   function useSession(host: string, agentId: string) {

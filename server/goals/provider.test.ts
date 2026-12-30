@@ -165,6 +165,16 @@ test("ambiguous dispatch returns unknown, never echoes the provider error or res
   assert.deepEqual(host.sent, ["/goal Test A"]);
 });
 
+const reset = (over: object = {}) =>
+  JSON.stringify({
+    type: "system",
+    subtype: "local_command",
+    sessionId: thread,
+    isSidechain: false,
+    content: "<local-command-stdout>No goal set</local-command-stdout>",
+    commandRun: { command: "goal", args: "reset" },
+    ...over,
+  });
 const record = (met: boolean, flags: object = {}, other: object = {}) =>
   JSON.stringify({
     type: "attachment",
@@ -207,6 +217,21 @@ test("Claude ignores another session and sidechains, verifies the original start
   assert.equal(transcriptGoal(thread, [start, record(true, { unfinished: true })], true)?.state, "blocked");
   assert.equal(transcriptGoal(thread, [start, record(true, { sentinel: true })], true), null);
   assert.throws(() => transcriptGoal(thread, [record(true)], true));
+  // Claude had already ended the goal, so /goal reset only answers that there is none.
+  const ended = [start, record(true, { unfinished: true })];
+  assert.equal(transcriptGoal(thread, [...ended, reset()], true)?.cleared, true);
+  assert.equal(transcriptGoal(thread, [...ended, reset()], true)?.id, marker);
+  assert.equal(transcriptGoal(thread, [...ended, reset(), start], true)?.cleared, undefined);
+  assert.equal(transcriptGoal(thread, [start, record(true, { sentinel: true }), reset()], true), null);
+  // Asking for the status is not a reset, and neither is quoted text, a sidechain or another session.
+  for (const over of [
+    { commandRun: { command: "goal", args: "" } },
+    { type: "user" },
+    { isSidechain: true },
+    { sessionId: marker },
+    { content: "Say <local-command-stdout>No goal set</local-command-stdout>" },
+  ])
+    assert.equal(transcriptGoal(thread, [...ended, reset(over)], true)?.cleared, undefined);
   assert.throws(() => transcriptGoal(thread, [], false));
   assert.throws(() => transcriptGoal(thread, [start, record(true, { condition: "Iets anders" })], true));
 });
@@ -270,6 +295,8 @@ test("Long Claude sessions distinguish absent, early, split and recently cleared
   assert.equal((await read()).state, "none");
   await writeFile(file, start + "\n" + padding + record(true) + "\n");
   assert.equal((await read()).state, "complete");
+  await appendFile(file, reset() + "\n" + padding);
+  assert.equal((await read()).cleared, true);
   const trailing = JSON.stringify({ x: "a".repeat(512 * 1024 - 100) }) + "\n";
   await writeFile(file, padding + start + "\n" + trailing);
   assert.equal((await read()).id, marker);

@@ -205,6 +205,16 @@ export function observe(g: SavedGoal, n: NativeSnapshot) {
     g.stale = false;
     g.message = "";
   }
+  // The goal had ended and the person cleared what was left, so nobody is waiting for it.
+  if (n.cleared && !g.pending && sameGoal(g, n)) {
+    g.state = "stopped";
+    g.native = false;
+    g.nativeId = null;
+    g.nativeText = null;
+    g.question = null;
+    g.message = "Cleared in Claude Code.";
+    return;
+  }
   const op = g.pending;
   if (op && !g.dispatched) return;
   if (op) {

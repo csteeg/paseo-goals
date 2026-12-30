@@ -25,6 +25,7 @@ export type NativeSnapshot = {
   reason?: string;
   retryable?: boolean;
   ended?: boolean;
+  cleared?: boolean;
 };
 export type NativeCommand = { kind: "create"; objective: string } | { kind: "clear" };
 

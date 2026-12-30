@@ -298,8 +298,17 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
             for (const delay of [0, 600, 2000, 5000]) {
               if (delay) await wait(delay, undefined, { signal, ref: false });
               if (signal.aborted || goals.queuedStart(id) !== start) return;
-              busy = !(await waitForIdle(p, id, signal));
-              if (busy) break;
+              if (!(await waitForIdle(p, id, signal))) {
+                // A failed check is not a running turn. Only a turn that ends can still send the start.
+                const agent = (
+                  await p.agents
+                    .ref(id)
+                    .refresh()
+                    .catch(() => null)
+                )?.agent;
+                busy = !!agent && (agent.status === "running" || !!agent.activeTurn);
+                break;
+              }
               if ((await goals.afterTurn(p, id, true, { generation: start, signal })) !== "retry") break;
             }
           } finally {

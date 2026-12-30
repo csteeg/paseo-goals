@@ -364,7 +364,9 @@ test("an accepted change waits for the running turn, and Resume uses it when tha
       f.native.busy = false;
       await f.idle(success);
       if (!success) {
-        assert.equal((await f.read()).state, "blocked");
+        const kept = await f.read();
+        assert.equal(kept.state, "blocked");
+        if (!ended) assert.match(kept.message, /new version was not sent/);
         await f.apply({ kind: "resume" });
       }
       assert.equal((await f.read()).state, "active");

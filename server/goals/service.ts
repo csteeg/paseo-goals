@@ -60,6 +60,7 @@ const canWaitForNative = (n: NativeSnapshot) =>
   nativeProvider(n) && !!n.threadId && n.retryable !== false && n.state === "unknown" && !n.id && !n.objective;
 // Resume sends the current scope, so an unsent change to a goal on hold is not lost.
 const onHold = (state: SavedGoal["state"]) => state === "paused" || state === "blocked";
+const unsentRevision = "The new version was not sent. Resume the goal to send it. If it is active, pause it first.";
 // Continue a paused or blocked goal with its current scope. Claude drops a goal once it ended or was paused.
 function restart(g: SavedGoal, n: NativeSnapshot): NativeCommand {
   const objective = nativeObjective(g);
@@ -480,12 +481,13 @@ export class Goals {
       if (g.pending && !g.dispatched && this.pendingGeneration.get(agentId) !== g.generation) {
         if (g.pending.kind === "revise" && !onHold(g.prior)) conflict(g, "The revision was interrupted. Check the native goal.");
         else g.state = g.prior;
+        const unsent = g.pending.kind === "revise" && g.state !== "conflict";
         g.pending = null;
         if (g.state === "draft") {
           g.native = false;
           g.nativeStart = "failed";
         }
-        g.message = "Command interrupted. Check the goal before restarting.";
+        g.message = unsent ? unsentRevision : "Command interrupted. Check the goal before restarting.";
       }
       if (g.audit?.state === "running" && !this.jobs.has(g.id)) {
         g.audit.state = "error";
@@ -1211,12 +1213,13 @@ export class Goals {
         this.pendingGeneration.delete(agentId);
         if (g.pending.kind === "revise" && !onHold(g.prior)) conflict(g, "The revision was interrupted. Check the native goal.");
         else g.state = g.prior;
+        const unsent = g.pending.kind === "revise" && g.state !== "conflict";
         g.pending = null;
         if (g.state === "draft") {
           g.native = false;
           g.nativeStart = "failed";
         }
-        g.message = "No command was sent after the interruption. Check the goal.";
+        g.message = unsent ? unsentRevision : "No command was sent after the interruption. Check the goal.";
       } else if (g.pending && !g.dispatched && !n.busy) {
         await this.dispatch(p, g, n, mode);
         if (this.queuedStart(agentId)) return "retry" as const;

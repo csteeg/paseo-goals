@@ -26,7 +26,7 @@ export type NativeSnapshot = {
   retryable?: boolean;
   ended?: boolean;
 };
-export type NativeCommand = { kind: "create" | "revise"; objective: string } | { kind: "pause" | "resume" | "clear" };
+export type NativeCommand = { kind: "create"; objective: string } | { kind: "clear" };
 
 // Only for transient failures before ref.send. Delivery errors always return an unknown snapshot.
 export class NativeNotReady extends Error {}
@@ -185,22 +185,14 @@ function objectiveText(value: string) {
 }
 
 function argument(before: NativeSnapshot, command: NativeCommand) {
-  if ("objective" in command) {
+  if (command.kind === "create") {
     const text = objectiveText(command.objective);
-    const running = before.state === "active" || (before.provider === "claude" && before.state === "blocked" && !before.ended);
-    if (command.kind === "create" ? before.state !== "none" && !before.ended : !running || text === before.objective)
-      throw new Error(changed);
+    if (before.state !== "none" && !before.ended) throw new Error(changed);
     return text;
   }
   if (!before.id || !before.objective || before.state === "unknown" || before.state === "unsupported" || before.state === "none")
     throw new Error(changed);
-  if (command.kind === "clear") return "clear";
-  const capped = before.provider === "claude" && before.state === "blocked" && !before.ended;
-  if (command.kind === "pause" && (before.state === "active" || capped)) return before.provider === "claude" ? "clear" : "pause";
-  if (command.kind === "resume" && before.provider === "claude" && before.state === "blocked") return objectiveText(before.objective);
-  if (command.kind === "resume" && before.provider === "codex" && (before.state === "paused" || before.state === "blocked"))
-    return "resume";
-  throw new Error(changed);
+  return "clear";
 }
 
 /** Called only after recording the pending operation. A rejected preflight never dispatched.
@@ -259,10 +251,7 @@ export async function changeNative(
       if (!sameSession(current, next)) break;
       if (arg === "clear") {
         if (next.state === "none") return next;
-      } else if ("objective" in command || (command.kind === "resume" && current.provider === "claude")) {
-        if (next.state === "active" && next.objective === arg && next.id) return next;
-      } else if (next.id === current.id && next.objective === current.objective && next.state === (arg === "pause" ? "paused" : "active"))
-        return next;
+      } else if (next.state === "active" && next.objective === arg && next.id) return next;
       if (next.state === "unknown" || next.state === "unsupported") break;
     }
   } catch {

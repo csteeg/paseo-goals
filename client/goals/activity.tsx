@@ -20,10 +20,7 @@ export function Question({
   const question = goalQuestion(goal);
   if (!question) return null;
   const canAnswer =
-    writable &&
-    !goal.incoming &&
-    !goal.pendingScope &&
-    (goal.state === "active" || goal.state === "blocked" || (goal.native && goal.state === "review"));
+    writable && !goal.incoming && (goal.state === "active" || goal.state === "blocked" || (goal.native && goal.state === "review"));
   const send = (value: string) => void submit({ kind: "answer", answer: value.trim() });
   return (
     <View style={{ gap: 8, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: c.border }}>

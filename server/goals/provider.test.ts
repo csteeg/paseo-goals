@@ -85,19 +85,17 @@ test("Codex reads the saved thread and confirms each command through a fresh obs
   let title = "";
   host.respond = async (text) => {
     const arg = text.slice("/goal ".length);
-    if (!["clear", "resume", "pause"].includes(arg)) title = arg;
-    put(arg === "clear" ? "clear" : arg === "pause" ? "paused" : "active", title);
+    if (arg !== "clear") title = arg;
+    put(arg === "clear" ? "clear" : "active", title);
   };
   assert.equal((await read()).state, "none");
   const started = await change({ kind: "create", objective: "Doel A" });
   assert.equal(started.id, "g1");
   assert.equal(started.seconds, 47);
-  assert.equal((await change({ kind: "revise", objective: "Doel B" })).objective, "Doel B");
-  assert.equal((await change({ kind: "pause" })).state, "paused");
-  await assert.rejects(change({ kind: "revise", objective: "Doel C" }));
-  assert.equal((await change({ kind: "resume" })).state, "active");
+  await assert.rejects(change({ kind: "create", objective: "Doel B" }));
+  put("paused", title);
   assert.equal((await change({ kind: "clear" })).state, "none");
-  assert.deepEqual(host.sent, ["/goal Doel A", "/goal Doel B", "/goal pause", "/goal resume", "/goal clear"]);
+  assert.deepEqual(host.sent, ["/goal Doel A", "/goal clear"]);
 });
 
 test("unknown storage, unsupported status, config override and unavailable provider cannot claim an empty thread", async (t) => {
@@ -213,7 +211,7 @@ test("Claude ignores another session and sidechains, verifies the original start
   assert.throws(() => transcriptGoal(thread, [start, record(true, { condition: "Iets anders" })], true));
 });
 
-test("Claude clears a saved goal on pause and starts a fresh goal when explicitly resumed", async (t) => {
+test("Claude clears a saved goal and starts a fresh one under a new id", async (t) => {
   const { host, api, read } = await profile(t, "claude");
   const project = join(host.home, "projects", host.home.replace(/[^a-zA-Z0-9]/g, "-"));
   await mkdir(project, { recursive: true });
@@ -227,21 +225,15 @@ test("Claude clears a saved goal on pause and starts a fresh goal when explicitl
   host.respond = async () => {
     await writeFile(file, [start, cleared, ""].join("\n"));
   };
-  const paused = await changeNative(api, agentId, await read(), { kind: "pause" }, owner);
-  assert.equal(paused.state, "none");
+  const gone = await changeNative(api, agentId, await read(), { kind: "clear" }, owner);
+  assert.equal(gone.state, "none");
   host.respond = async () => {
     await writeFile(file, [start, cleared, record(false, { sentinel: true }, { uuid: thread }), ""].join("\n"));
   };
-  const resumed = await changeNative(api, agentId, paused, { kind: "create", objective: "Doel" }, owner);
-  assert.equal(resumed.state, "active");
-  assert.equal(resumed.id, thread);
-  await writeFile(file, [start, record(false, { failed: true }), ""].join("\n"));
-  const blocked = await read();
-  assert.equal(blocked.state, "blocked");
-  const retried = await changeNative(api, agentId, blocked, { kind: "resume" }, owner);
-  assert.equal(retried.state, "active");
-  assert.notEqual(retried.id, blocked.id);
-  assert.deepEqual(host.sent, ["/goal clear", "/goal Doel", "/goal Doel"]);
+  const restarted = await changeNative(api, agentId, gone, { kind: "create", objective: "Doel" }, owner);
+  assert.equal(restarted.state, "active");
+  assert.equal(restarted.id, thread);
+  assert.deepEqual(host.sent, ["/goal clear", "/goal Doel"]);
 });
 
 test("Idle listeners are bounded, event driven and released on cancellation or timeout", async () => {

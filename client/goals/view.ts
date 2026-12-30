@@ -2,7 +2,7 @@ import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { storySession } from "../../shared/goals/story-session.ts";
 import { personalSession } from "../../shared/goals/routing.ts";
 import { goalProgress, goalQuestion, goalStateLabel } from "../../shared/goals/display.ts";
-import type { GoalAction, GoalScope, GoalSummary } from "../../shared/goals/model.ts";
+import type { GoalAction, GoalSummary } from "../../shared/goals/model.ts";
 
 export function terminal(goal: GoalSummary) {
   return goal.state === "stopped" || goal.state === "completed" || goal.state === "verified";
@@ -85,19 +85,6 @@ export function criteriaDiff(before: string[], after: string[]) {
   return [...removed.map((text) => "− " + text), ...added.map((text) => "+ " + text)];
 }
 
-export function scopeDiff(before: GoalScope, after: GoalScope) {
-  const changes = [];
-  for (const key of ["title", "objective", "constraints"] as const) {
-    if (before[key] === after[key]) continue;
-    if (before[key]) changes.push("− " + before[key]);
-    if (after[key]) changes.push("+ " + after[key]);
-  }
-  if ((before.requiresCode ?? true) !== (after.requiresCode ?? true))
-    changes.push(((after.requiresCode ?? true) ? "+ " : "− ") + "Tie evidence to a clean Git commit");
-  if (before.checkPr !== after.checkPr) changes.push((after.checkPr ? "+ " : "− ") + "All PR checks passing");
-  return [...changes, ...criteriaDiff(before.criteria, after.criteria)];
-}
-
 export function released(goal: GoalSummary) {
   return goal.state === "stopped" || ((goal.state === "completed" || goal.state === "verified") && !goal.native);
 }
@@ -105,10 +92,6 @@ export function released(goal: GoalSummary) {
 export function changeTarget(goal: GoalSummary | null | undefined, kind: GoalAction["kind"]) {
   if (!goal || kind === "create" || kind === "mode") return { revision: 0 };
   return { id: goal.id, revision: goal.revision };
-}
-
-export function canRevise(goal: GoalSummary) {
-  return goal.state === "active" || goal.state === "draft" || goal.state === "review";
 }
 
 export function goalControls(goal: GoalSummary, writable: boolean, nativeAvailable: boolean, canQueue = false) {
@@ -124,11 +107,6 @@ export function goalControls(goal: GoalSummary, writable: boolean, nativeAvailab
     mutable,
     start:
       canControl && (canQueue || nativeAvailable || !["codex", "claude"].includes(goal.provider)) && draft && !goal.stale && goal.total > 0,
-    pause: canControl && goal.state === "active",
-    resume:
-      canControl &&
-      !goal.stale &&
-      (goal.state === "paused" || (goal.state === "blocked" && (!goal.native || goal.provider === "codex" || goal.provider === "claude"))),
     verify: writable && !final && !conflict,
     remove: stop || (writable && final),
     deleteHistory: released(goal),

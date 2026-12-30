@@ -75,16 +75,14 @@ async function fixture(t: TestContext, provider = "codex") {
     change: async (_p, _id, _expected, cmd, guard) => {
       assert.ok(await guard());
       sent.push(cmd);
-      if (cmd.kind === "clear" || (cmd.kind === "pause" && provider === "claude")) {
+      if (cmd.kind === "clear") {
         n.objective = null;
         n.id = null;
         n.state = "none";
       } else {
-        if ("objective" in cmd) {
-          n.objective = cmd.objective;
-          n.id = randomUUID();
-        }
-        n.state = cmd.kind === "pause" ? "paused" : "active";
+        n.objective = cmd.objective;
+        n.id = randomUUID();
+        n.state = "active";
       }
       return { ...n };
     },
@@ -103,7 +101,7 @@ async function fixture(t: TestContext, provider = "codex") {
   return { goals, deps, facts, p, n, sent, agent, apply, refresh, row, snapshot, settings };
 }
 
-test("G02/06/09: collect evidence, reload, propose scope changes and approve explicitly", async (t) => {
+test("G02/06/09: collect evidence and reload", async (t) => {
   const f = await fixture(t);
   const g = await f.apply(start);
   assert.equal(g.state, "active");
@@ -118,25 +116,6 @@ test("G02/06/09: collect evidence, reload, propose scope changes and approve exp
   assert.equal(accepted.confirmed, 1);
   assert.equal(f.goals.summaries()[0]?.reported, 0);
   assert.equal(f.goals.summaries()[0]?.confirmed, 1);
-  const nonce = f.goals.opened("a", false);
-  const proposal = await f.goals.change(
-    f.p,
-    {
-      agentId: "a",
-      id: g.id,
-      revision: accepted.revision,
-      requestId: "suggest",
-      action: { kind: "revise", scope: { ...scope, criteria: ["Desktop"] }, reason: "Aanpassing" },
-    },
-    { nonce, mode: "smart" },
-  );
-  assert.equal(proposal.goal?.total, 2);
-  assert.equal(f.sent.length, 1);
-  await f.refresh();
-  const revised = await f.apply({ kind: "acceptRevision" });
-  assert.equal(revised.total, 1);
-  assert.equal(revised.history[0]?.criteria.length, 2);
-  assert.equal(revised.original, start.original);
   assert.equal((await new Goals(f.deps).read(f.p, "a")).goal?.confirmed, 1);
 });
 test("G09: simultaneous clients and identical requests dispatch exactly once", async (t) => {
@@ -147,7 +126,7 @@ test("G09: simultaneous clients and identical requests dispatch exactly once", a
   assert.equal(f.sent.length, 1);
   await assert.rejects(f.goals.change(f.p, { ...request, requestId: "another" }));
 });
-test("G07/09: pending command cannot revive after restart, cancellation or user pause", async (t) => {
+test("G07/09: pending command cannot revive after restart or cancellation", async (t) => {
   const f = await fixture(t);
   f.n.busy = true;
   const g = await f.apply(start);
@@ -166,20 +145,6 @@ test("G09: a dispatcher timeout is reconciled after restart without repeating th
   assert.equal((await f.apply(start)).state, "pending");
   assert.equal((await new Goals(f.deps).read(f.p, "a")).goal?.state, "active");
   assert.equal(f.sent.length, 1);
-});
-test("G07: Claude pause leaves a missing native run paused and resumes explicitly under a fresh id", async (t) => {
-  const f = await fixture(t, "claude");
-  const g = await f.apply(start);
-  const id = f.n.id;
-  assert.equal((await f.apply({ kind: "pause" })).state, "paused");
-  assert.equal((await f.refresh()).state, "paused");
-  assert.equal(f.n.id, null);
-  assert.equal((await f.apply({ kind: "resume" })).id, g.id);
-  assert.notEqual(f.n.id, id);
-  assert.deepEqual(
-    f.sent.map((x) => x.kind),
-    ["create", "pause", "create"],
-  );
 });
 test("G13: agent cannot self-confirm, zero criteria rejected, provider completion requires evidence", async (t) => {
   const f = await fixture(t);
@@ -368,13 +333,12 @@ test("G08: actual tool schemas, direct calls, session identity and reopening", a
     assert.match(help, /kind:"create"/);
     assert.match(help, /C4 supplies/);
     assert.doesNotMatch(help, /evidenceBatch/);
-    assert.ok(!tool.input.safeParse({ action: { kind: "revise", scope } }).success);
-    assert.ok(tool.input.safeParse({ action: { kind: "revise", scope, reason: "New requirement" } }).success);
+    assert.ok(!tool.input.safeParse({ action: { kind: "revise", scope, reason: "New requirement" } }).success);
     assert.ok(!tool.input.safeParse({ action: { kind: "answer", answer: "yes" } }).success);
     assert.ok(tool.input.safeParse({ action: { kind: "step", step: "Choose", question: "Format?", choices: ["PDF", "HTML"] } }).success);
     assert.ok(tool.input.safeParse({ action: start }).success);
     assert.ok(!tool.input.safeParse({ action: { ...start, kind: "propose" } }).success);
-    for (const kind of ["delete", "resume", "confirm", "stop", "start", "mode", "acceptSource"]) {
+    for (const kind of ["delete", "pause", "resume", "confirm", "stop", "start", "mode", "acceptSource"]) {
       assert.ok(!tool.input.safeParse({ action: { kind, criterionId: "fake", note: "yes", mode: "smart" } }).success);
     }
     assert.equal((await tool.execute({ action: start, revision: 0 }, { ...ctx, agent: { ...ctx.agent, id: "b" } })).isError, true);

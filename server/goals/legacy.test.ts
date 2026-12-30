@@ -118,4 +118,7 @@ test("records saved by earlier versions still load", async (t) => {
   await repo.load();
   assert.equal(repo.incomplete, false);
   assert.equal(repo.all().length, records.length);
+  // Changes that can no longer be sent are forgotten, so nothing is left waiting for them.
+  const states = Object.fromEntries(repo.all().map((g) => [g.agentId, g.pending ? "pending" : g.state]));
+  assert.deepEqual(states, { test: "paused", b: "active", c: "active", d: "active" });
 });

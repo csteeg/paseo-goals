@@ -4,9 +4,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { goalProgress, goalCountLabel } from "../../shared/goals/display.ts";
-import type { GoalScope, GoalSummary } from "../../shared/goals/model.ts";
+import type { GoalSummary } from "../../shared/goals/model.ts";
 import {
-  canRevise,
   changeTarget,
   actionPoint,
   boardActions,
@@ -16,7 +15,6 @@ import {
   sessionStatus,
   sessionKind,
   released,
-  scopeDiff,
   shown,
 } from "./view.ts";
 
@@ -104,40 +102,26 @@ test("session and overview retain loose goals and prefer open goals to newer his
   assert.equal(all[0], last);
 });
 
-test("scope comparisons show removed requirements and distinguish duplicate criteria from reordering", () => {
+test("criteria comparisons show removed requirements and distinguish duplicate criteria from reordering", () => {
   assert.deepEqual(criteriaDiff(["a", "b"], ["b", "a"]), []);
   assert.deepEqual(criteriaDiff(["a", "b", "b"], ["b", "a", "c"]), ["− b", "+ c"]);
-  const scope: GoalScope = { title: "test", objective: "done", constraints: "local", criteria: ["x"], checkPr: true };
-  assert.deepEqual(scopeDiff(scope, { ...scope, requiresCode: true }), []);
-  assert.deepEqual(scopeDiff(scope, { ...scope, constraints: "", requiresCode: false, checkPr: false, criteria: [] }), [
-    "− local",
-    "− Tie evidence to a clean Git commit",
-    "− All PR checks passing",
-    "− x",
-  ]);
 });
 
 test("Creating after a released goal never targets its saved revision", () => {
   const previous = { ...first, state: "stopped" as const, native: false, revision: 7 };
   for (const kind of ["create", "mode"] as const) assert.deepEqual(changeTarget(previous, kind), { revision: 0 });
   assert.deepEqual(changeTarget(previous, "delete"), { id: previous.id, revision: 7 });
-  assert.deepEqual(changeTarget(first, "revise"), { id: first.id, revision: first.revision });
-});
-
-test("Scope changes are only available for drafts, active goals and goals in review", () => {
-  for (const state of ["active", "draft", "review"] as const) assert.ok(canRevise({ ...first, state }));
-  for (const state of ["paused", "blocked", "limited", "pending", "conflict", "verified", "completed", "stopped"] as const)
-    assert.equal(canRevise({ ...first, state }), false);
+  assert.deepEqual(changeTarget(first, "stop"), { id: first.id, revision: first.revision });
 });
 
 test("a read-only chat cannot write and control actions respect native capability, state and stale stories", () => {
   const unavailable = goalControls(first, true, false);
-  assert.equal(unavailable.pause, false);
+  assert.equal(unavailable.remove, false);
   assert.equal(unavailable.verify, true);
-  assert.equal(goalControls({ ...first, native: false }, true, false).pause, true);
+  assert.equal(goalControls({ ...first, native: false }, true, false).remove, true);
   for (const state of ["pending", "conflict", "draft", "active", "review", "paused", "verified"] as const) {
     const locked = goalControls({ ...first, state }, false, true);
-    assert.ok(!locked.remove && !locked.pause && !locked.resume && !locked.start && !locked.verify && !locked.mutable);
+    assert.ok(!locked.remove && !locked.start && !locked.verify && !locked.mutable);
   }
   for (const state of ["pending", "conflict", "draft"] as const) {
     const stale = goalControls({ ...first, state, stale: true }, true, false);
@@ -147,9 +131,7 @@ test("a read-only chat cannot write and control actions respect native capabilit
     if (state === "conflict") assert.match(stale.warning, /may keep running/);
   }
   for (const state of ["limited", "paused", "blocked"] as const) {
-    for (const provider of ["codex", "claude"]) {
-      assert.equal(goalControls({ ...first, state, provider }, true, true).resume, state !== "limited");
-    }
+    for (const provider of ["codex", "claude"]) assert.ok(goalControls({ ...first, state, provider }, true, true).remove);
   }
 });
 

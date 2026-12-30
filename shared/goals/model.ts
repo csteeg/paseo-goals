@@ -60,14 +60,6 @@ export const criterion = z.object({
 });
 export type Criterion = z.infer<typeof criterion>;
 export const reportedCount = (items: Criterion[]) => items.filter((item) => item.status === "reported").length;
-export const goalVersion = z.object({
-  at: z.string(),
-  actor: z.enum(["agent", "user", "provider"]),
-  scope: goalScope,
-  reason: z.string(),
-  criteria: z.array(criterion),
-  revision: z.number(),
-});
 export const goalDetail = goalSummary.extend({
   choices: choices.default([]),
   recommendation: text(160).optional(),
@@ -77,11 +69,9 @@ export const goalDetail = goalSummary.extend({
     .nullable()
     .default(null),
   report: deliverables.nullable().default(null),
-  pendingScope: goalScope.nullable(),
   scope: goalScope,
   original: z.string(),
   criteria: z.array(criterion),
-  history: z.array(goalVersion),
   storyRevision: z.number().nullable(),
   incoming: z.array(z.string()).nullable(),
   prUrl: z.string().nullable(),
@@ -94,7 +84,6 @@ const evidenceItem = z.object({ criterionId: text(80), note: text(600) });
 export const evidenceBatch = z.object({ kind: z.literal("evidenceBatch"), items: z.array(evidenceItem.strict()).min(1).max(81) });
 export const goalAction = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("create"), scope: goalScope, original: text(2000) }),
-  z.object({ kind: z.literal("revise"), scope: goalScope, reason: text(300) }),
   z.object({
     kind: z.literal("step"),
     step: text(240),
@@ -110,7 +99,7 @@ export const goalAction = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("answer"), answer: text(600) }),
   z.object({ kind: z.literal("mode"), mode: goalMode.nullable() }),
   z.object({
-    kind: z.enum(["start", "pause", "resume", "stop", "verify", "finish", "acceptSource", "delete", "acceptRevision", "dismissRevision"]),
+    kind: z.enum(["start", "stop", "verify", "finish", "acceptSource", "delete"]),
   }),
 ]);
 export type GoalAction = z.infer<typeof goalAction>;

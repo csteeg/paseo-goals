@@ -14,10 +14,16 @@ import type { CheckResult, StorySource } from "./ports.ts";
 import { toolName } from "./policy.ts";
 
 export const command = z.discriminatedUnion("kind", [
-  z.object({ kind: z.enum(["create", "revise"]), objective: z.string() }),
-  z.object({ kind: z.enum(["pause", "resume", "clear"]) }),
+  z.object({ kind: z.literal("create"), objective: z.string() }),
+  z.object({ kind: z.literal("clear") }),
 ]);
-export const savedGoal = goalDetail.extend({
+// Earlier versions also queued pause, resume and revise. Forget those: the provider's own status says what happened.
+function upgrade(record: unknown) {
+  const g = record as { pending?: { kind?: string } | null; prior?: string } | null;
+  if (!["pause", "resume", "revise"].includes(g?.pending?.kind ?? "")) return record;
+  return { ...g, state: g!.prior, pending: null, dispatched: false };
+}
+const record = goalDetail.extend({
   createdAt: z.string(),
   target: z.number().int().positive().nullable().optional(),
   sourceStale: z.boolean(),
@@ -30,8 +36,8 @@ export const savedGoal = goalDetail.extend({
   requests: z.array(z.string()).max(64),
   storyCriteria: z.array(z.string()),
   generation: z.string(),
-  manualPause: z.boolean(),
 });
+export const savedGoal = z.preprocess(upgrade, record);
 export type SavedGoal = z.infer<typeof savedGoal>;
 export const terminal = (g: GoalSummary) => g.state === "completed" || g.state === "verified" || g.state === "stopped";
 export class GoalError extends Error {}
@@ -83,7 +89,6 @@ export function createRecord(
     revision: 0,
     native: false,
     criteria: [],
-    history: [],
     storyRevision: null,
     storyCriteria: [],
     incoming: null,
@@ -95,8 +100,6 @@ export function createRecord(
     dispatched: false,
     prior: "draft",
     requests: [],
-    pendingScope: null,
-    manualPause: false,
   });
 }
 
@@ -141,10 +144,6 @@ function criteriaFor(g: SavedGoal) {
   if (g.scope.checkPr) add("All reported PR checks passed for the current commit.", "ci");
   g.criteria = result;
 }
-export function archiveScope(g: SavedGoal, actor: "agent" | "user", reason: string) {
-  requireGoal(g.history.length < 60, "Version history is full. Finish this goal and start a new one.");
-  g.history.push({ at: g.updatedAt, actor, reason, revision: g.revision, scope: g.scope, criteria: structuredClone(g.criteria) });
-}
 export function recount(g: SavedGoal) {
   g.total = g.criteria.length;
   g.confirmed = g.criteria.filter((c) => c.status === "confirmed").length;
@@ -155,7 +154,7 @@ export function recount(g: SavedGoal) {
   const passed = (c: Criterion) =>
     c.status === "confirmed" ||
     (!g.story && c.source !== "ci" && c.status === "reported" && (anyCommit || (!!g.head && c.head === g.head)));
-  const verified = g.total > 0 && g.criteria.every(passed) && !g.question && !g.pendingScope && !g.incoming && !g.stale && !g.pending;
+  const verified = g.total > 0 && g.criteria.every(passed) && !g.question && !g.incoming && !g.stale && !g.pending;
   if (g.state === "verified" || g.state === "review") g.state = verified ? "verified" : "review";
 }
 export function staleEvidence(g: SavedGoal) {
@@ -259,20 +258,14 @@ export function observe(g: SavedGoal, n: NativeSnapshot) {
   const op = g.pending;
   if (op && !g.dispatched) return;
   if (op) {
-    const same = sameGoal(g, n);
     const confirmed =
-      op.kind === "clear" || (op.kind === "pause" && g.provider === "claude")
+      op.kind === "clear"
         ? n.state === "none"
-        : op.kind === "pause"
-          ? same && n.state === "paused"
-          : op.kind === "resume"
-            ? same && n.state === "active"
-            : "objective" in op &&
-              n.objective === op.objective &&
-              !!n.id &&
-              n.state !== "none" &&
-              // The record of the goal that had ended before this start was sent.
-              !(op.kind === "create" && n.ended && n.id === g.nativeId);
+        : n.objective === op.objective &&
+          !!n.id &&
+          n.state !== "none" &&
+          // The record of the goal that had ended before this start was sent.
+          !(n.ended && n.id === g.nativeId);
     if (!confirmed) {
       g.message = "No confirmation from the provider yet. Check before taking another action.";
       g.stale = true;
@@ -291,22 +284,16 @@ export function observe(g: SavedGoal, n: NativeSnapshot) {
       g.question = null;
       return;
     }
-    g.manualPause = op.kind === "pause";
-  } else if (g.provider === "claude" && g.manualPause && n.state === "none") {
-    g.state = "paused";
+  } else if (g.provider === "claude" && g.state === "paused" && n.state === "none") {
+    // An earlier version paused a Claude goal by clearing it.
     return;
   } else if (!sameGoal(g, n) || n.state === "none") {
     conflict(g, "The native goal was changed or cleared outside Paseo Goals. Check the session.");
     return;
   }
-  if (g.manualPause && g.provider === "claude" && n.state === "none") {
-    g.state = "paused";
-    return;
-  }
   if (sameGoal(g, n)) g.nativeId = n.id;
   g.seconds = n.seconds ?? g.seconds;
-  // The provider pauses and resumes on its own too. Follow it.
-  g.manualPause = n.state === "paused";
+  // The provider pauses and resumes on its own too, or a person does by hand. Follow it.
   if (n.state === "complete") {
     // The provider ending a run does not answer an outstanding user decision.
     g.state = "review";

@@ -7,7 +7,7 @@ export function eligible(labels: Readonly<Record<string, string>>, metadata: Rea
 }
 export const toolName = "paseo_goal";
 export function agentAllowed(mode: GoalMode, a: GoalAction["kind"]) {
-  return mode === "smart" && ["create", "step", "evidence", "evidenceBatch", "verify", "revise", "pause"].includes(a);
+  return mode === "smart" && ["create", "step", "evidence", "evidenceBatch", "verify"].includes(a);
 }
 
 export function sensitive(input: unknown): boolean {

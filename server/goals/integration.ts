@@ -14,7 +14,7 @@ import { Goals, reason, type GoalDeps } from "./service.ts";
 import { terminal, requireGoal } from "./state.ts";
 
 function toolInput() {
-  const [create, revise, step, evidence] = goalAction.options;
+  const [create, step, evidence] = goalAction.options;
   // Paseo publishes the input side of the pipe. It parses every call through
   // both sides before execute, including updates from older conversations.
   // Clients can send an undeclared field as text, so declare every top-level field.
@@ -29,9 +29,8 @@ function toolInput() {
     z.object({
       action: z.discriminatedUnion("kind", [
         z.object({ kind: z.literal("read") }),
-        z.object({ kind: z.enum(["pause", "verify"]) }),
+        z.object({ kind: z.literal("verify") }),
         create,
-        revise,
         step,
         evidence.extend({ kind: z.literal("evidence") }),
         evidenceBatch,
@@ -93,7 +92,7 @@ function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string, sett
                 nativeActive: g.native && !g.stale && g.state === "active",
                 nativeStart: g.nativeStart,
                 stale: g.stale,
-                scopeChange: !!g.pendingScope || !!g.incoming,
+                scopeChange: !!g.incoming,
               }
             : null,
         };
@@ -156,7 +155,7 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
     rpc(async () => {
       const reply = await goals.change(paseo, input);
       // A panel request can arrive when there will be no turn-end hook.
-      if (reply.goal?.nativeStart === "queued" && ["create", "start", "resume"].includes(input.action.kind)) {
+      if (reply.goal?.nativeStart === "queued" && ["create", "start"].includes(input.action.kind)) {
         const start = goals.queuedStart(input.agentId);
         if (start) schedule(paseo, input.agentId, true, start);
       }

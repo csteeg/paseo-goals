@@ -73,15 +73,13 @@ async function setup(t: TestContext) {
   return { host, goals, agent, apply, deps, prefs, native, folder, writerLock };
 }
 
-test("Local-only goals preserve evidence, user confirmation, pause and history on restart", async (t) => {
+test("Local-only goals preserve evidence, user confirmation and history on restart", async (t) => {
   const f = await setup(t);
   const g = await f.apply(start);
   assert.equal(g.native, false);
   const criterionId = g.criteria[0]!.id;
-  await f.apply({ kind: "pause" });
   const reloaded = new Goals(f.deps);
-  assert.equal((await reloaded.read(f.host, "test")).goal?.state, "paused");
-  await f.apply({ kind: "resume" });
+  assert.equal((await reloaded.read(f.host, "test")).goal?.state, "active");
   await f.apply({ kind: "evidence", criterionId, note: "Report prepared" });
   await f.apply({ kind: "confirm", criterionId, note: "Checked references" });
   assert.equal((await f.apply({ kind: "finish" })).state, "verified");
@@ -587,13 +585,12 @@ test("Smart loads guidance on demand without changing goals or prompting on ever
   const recover = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
   assert.match(JSON.parse(recover.text!).instructions, /evidenceBatch/);
   assert.equal(JSON.parse(recover.text!).goal.revision, step.goal.revision);
-  await send({ kind: "pause" });
-  const paused = await send({ kind: "read" });
-  assert.match(paused.instructions, /resume/);
+  assert.equal(tool.input.safeParse({ action: { kind: "pause" } }).success, false);
+  const current = await send({ kind: "read" });
   const stopped = await engine.goals.change(f.host, {
     agentId: "test",
-    id: paused.goal.id,
-    revision: paused.goal.revision,
+    id: current.goal.id,
+    revision: current.goal.revision,
     requestId: randomUUID(),
     action: { kind: "stop" },
   });

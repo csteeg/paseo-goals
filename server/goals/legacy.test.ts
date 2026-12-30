@@ -111,6 +111,18 @@ const records = [
     question: null,
     pending: { kind: "resume" },
   },
+  // The linked work item could not be read, which only the removed link ever reset.
+  ...["draft", "active"].map((state, i) => ({
+    ...record,
+    id: `5555555${i}-5555-4555-8555-555555555555`,
+    agentId: "stale-" + state,
+    state,
+    native: false,
+    question: null,
+    stale: true,
+    sourceStale: true,
+    message: "Could not read the work item.",
+  })),
 ];
 
 test("records saved by earlier versions still load", async (t) => {
@@ -124,7 +136,8 @@ test("records saved by earlier versions still load", async (t) => {
   assert.equal(repo.all().length, records.length);
   // Changes that can no longer be sent are forgotten, so nothing is left waiting for them.
   const states = Object.fromEntries(repo.all().map((g) => [g.agentId, g.pending ? "pending" : g.state]));
-  assert.deepEqual(states, { test: "paused", b: "active", c: "active", d: "completed" });
+  assert.deepEqual(states, { test: "paused", b: "active", c: "active", d: "completed", "stale-draft": "draft", "stale-active": "active" });
+  for (const g of repo.all().filter((x) => x.agentId.startsWith("stale-"))) assert.deepEqual([g.stale, g.message], [false, ""], g.agentId);
 
   // The paused work item chat can still be read and stopped, and the session takes a new goal.
   const agent = { id: "test", provider: "claude", labels: { "c4-target": "AB#7" }, metadata: {}, workspaceId: "w", cwd: folder };

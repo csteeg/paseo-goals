@@ -16,10 +16,13 @@ export const command = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("create"), objective: z.string() }),
   z.object({ kind: z.literal("clear") }),
 ]);
-// Earlier versions also queued pause, resume and revise. Forget those: the provider's own status says what happened.
+type Legacy = { pending?: { kind?: string } | null; state?: string; prior?: string; sourceStale?: boolean } | null;
 function upgrade(record: unknown) {
-  const g = record as { pending?: { kind?: string } | null; state?: string; prior?: string } | null;
-  if (!["pause", "resume", "revise"].includes(g?.pending?.kind ?? "")) return record;
+  let g = record as Legacy;
+  // Only the removed work item link ever reset this, so the record would stay stale for good.
+  if (g?.sourceStale === true) g = { ...g, stale: false, message: "" } as Legacy;
+  // Earlier versions also queued pause, resume and revise. Forget those: the provider's own status says what happened.
+  if (!["pause", "resume", "revise"].includes(g?.pending?.kind ?? "")) return g;
   return { ...g, state: g!.state === "pending" ? g!.prior : g!.state, pending: null, dispatched: false };
 }
 const record = goalDetail.extend({

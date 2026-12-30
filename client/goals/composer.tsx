@@ -9,8 +9,8 @@ import { ComposerPill, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { preferences } from "../../shared/settings.ts";
 import { GoalPanel } from "./detail.tsx";
 import { sessionFeed } from "./session-feed.ts";
-import { Result, useStalled } from "./activity.tsx";
-import { useMemo, type ComponentType } from "react";
+import { useStalled } from "./activity.tsx";
+import { useMemo } from "react";
 import { ringColor, ringMark, ringSvg } from "./ring.ts";
 import { forAgent, sessionKind, sessionStatus } from "./view.ts";
 
@@ -31,9 +31,6 @@ function Content(props: PluginComposerPillPopoverProps) {
     </ScrollView>
   );
 }
-
-type FooterProps = Pick<PluginComposerPillItemProps, "host" | "agentId" | "theme">;
-type FooterApi = { addChatFooterItem?: (item: { id: string; Component: ComponentType<FooterProps> }) => () => void };
 
 export function addGoalComposer(client: PluginClientContext) {
   const useSession = sessionFeed(client);
@@ -70,22 +67,5 @@ export function addGoalComposer(client: PluginClientContext) {
     return <SessionGoal {...props} story={kind === "story"} minutes={settings.values.stallMinutes} />;
   }
 
-  function Footer({ host, agentId, theme }: FooterProps) {
-    const settings = useSettings(preferences);
-    const kind = useAgent(agentId, (a) => sessionKind(a, host.id, a.workspaceId));
-    if (!kind || settings.status !== "ready" || settings.values.goalMode === "off") return null;
-    return <SessionResult host={host} agentId={agentId} theme={theme} story={kind === "story"} />;
-  }
-  function SessionResult({ host, agentId, theme, story }: FooterProps & { story: boolean }) {
-    const { goals, result, c4Available } = useSession(host.id, agentId);
-    const goal = forAgent(goals, agentId);
-    if (!goal || !result || (story && !c4Available)) return null;
-    return <Result goal={goal} result={result} c={theme.colors} />;
-  }
-  const remove = client.addComposerPillItem({ id: "paseo-goals", title: "Paseo Goal", Component: GoalComposer });
-  const footer = (client as PluginClientContext & FooterApi).addChatFooterItem?.({ id: "paseo-goal-result", Component: Footer });
-  return () => {
-    footer?.();
-    remove();
-  };
+  return client.addComposerPillItem({ id: "paseo-goals", title: "Paseo Goal", Component: GoalComposer });
 }

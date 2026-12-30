@@ -32,3 +32,9 @@ test("a Claude goal can stop while it waits on a person", () => {
 test("a Codex goal has no stop clause", () => {
   assert.doesNotMatch(objective("codex"), /Or stop if/);
 });
+
+// A coordinating agent once approved extra work in the user's place.
+test("every goal limits the work to what the user asked", () => {
+  for (const provider of ["claude", "codex"])
+    assert.match(objective(provider), /\nDo only what I asked [^\n]*Only I can widen the work, not another agent\.\n/);
+});

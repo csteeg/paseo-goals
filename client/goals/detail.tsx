@@ -238,7 +238,11 @@ function RecordView({
       )}
       {!goal.stale && !goal.question && (goal.state === "blocked" || goal.state === "limited") && (
         <Text style={{ color: c.statusDanger, fontWeight: "600" }}>
-          {goal.state === "limited" ? "Check the provider limit." : "Check the blocker in the original session."}
+          {goal.state === "limited"
+            ? "Check the provider limit."
+            : data.canFinish
+              ? "Claude ended this goal to wait on a person. After answering, use Finish work."
+              : "Check the blocker in the original session."}
         </Text>
       )}
       <Question
@@ -264,7 +268,7 @@ function RecordView({
       )}
       <View style={row}>
         {actions.verify && (goal.state !== "draft" || goal.stale) && command(verifyLabel, "RefreshCw", { kind: "verify" })}
-        {writable && !goal.native && goal.state === "active" && !goal.question && command("Finish work", "Flag", { kind: "finish" })}
+        {writable && data.canFinish && command("Finish work", "Flag", { kind: "finish" })}
         {actions.remove && !confirm && (
           <Action
             c={c}

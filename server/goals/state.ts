@@ -109,6 +109,14 @@ export function nativeObjective(g: SavedGoal) {
     .join("\n");
 }
 
+/** Claude can end a goal unfinished while it waits on a person. No provider run is left to complete it. */
+function endedWaiting(g: SavedGoal, n: NativeSnapshot) {
+  return g.provider === "claude" && n.state === "blocked" && !!n.ended && sameGoal(g, n);
+}
+/** Whether the user may end the work by hand. */
+export function canFinish(g: SavedGoal, n: NativeSnapshot) {
+  return !g.question && !g.pending && (g.native ? g.state === "blocked" && endedWaiting(g, n) : g.state === "active");
+}
 export function recount(g: SavedGoal) {
   g.total = g.criteria.length;
   g.confirmed = g.criteria.filter((c) => c.status === "confirmed").length;
@@ -236,6 +244,6 @@ export function observe(g: SavedGoal, n: NativeSnapshot) {
   if (n.state === "complete") {
     // The provider ending a run does not answer an outstanding user decision.
     g.state = "review";
-  } else if (n.state !== "none") g.state = n.state;
+  } else if (n.state !== "none" && !(g.state === "review" && endedWaiting(g, n))) g.state = n.state;
   recount(g);
 }

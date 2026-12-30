@@ -12,6 +12,7 @@ export const goalResponse = z.object({
   nativeAvailable: z.boolean(),
   nativeCanQueue: z.boolean().optional(),
   nativeRequired: z.boolean().optional(),
+  canFinish: z.boolean().optional(),
 });
 export type GoalResponse = z.infer<typeof goalResponse>;
 export const goalFile = defineRpc({

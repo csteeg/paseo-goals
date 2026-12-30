@@ -73,7 +73,14 @@ async function setup(t: TestContext, provider: "claude" | "codex") {
   const idle = () => goals.afterTurn(host, "test", true);
   const use = (goal: GoalDetail) => (last = goal);
   const get = async (id: string) => (await goals.read(host, "test", id)).goal!;
-  return { apply, read, idle, use, get, native, sent, delivery, prefs };
+  const reply = () => goals.read(host, "test");
+  // The same report as `apply`, but through the agent's tool.
+  async function report(action: GoalAction) {
+    const via = { nonce: goals.opened("test", false), mode: "smart" as const };
+    const request = { agentId: "test", requestId: randomUUID(), id: last!.id, revision: last!.revision, action };
+    return (last = (await goals.change(host, request, via)).goal!);
+  }
+  return { apply, read, reply, report, idle, use, get, native, sent, delivery, prefs };
 }
 
 test("a Claude goal keeps its binding when compaction gives it a new id", async (t) => {
@@ -255,4 +262,54 @@ test("a code goal only closes on evidence tied to the current commit", () => {
   assert.equal(close(null, null), "review");
   assert.equal(close("b", "a"), "review");
   assert.equal(close("b", "b"), "verified");
+});
+
+const unfinished = { state: "blocked", ended: true } as const;
+
+test("the user can finish a Claude goal that Claude ended to wait on a person", async (t) => {
+  const f = await setup(t, "claude");
+  const g = await f.apply(create);
+  Object.assign(f.native, unfinished);
+  assert.equal((await f.read()).state, "blocked");
+  assert.equal((await f.reply()).canFinish, true);
+  await assert.rejects(f.report({ kind: "finish" }));
+  // Without evidence it waits for review, and the ended run does not pull it back to blocked.
+  assert.equal((await f.apply({ kind: "finish" })).state, "review");
+  await f.idle();
+  assert.equal((await f.read()).state, "review");
+  assert.equal((await f.report(evidence(g))).state, "verified");
+  assert.deepEqual(f.sent, ["create"]);
+});
+
+test("finishing such a goal with evidence for every criterion closes it", async (t) => {
+  const f = await setup(t, "claude");
+  const g = await f.apply(create);
+  Object.assign(f.native, unfinished);
+  await f.read();
+  assert.equal((await f.report(evidence(g))).state, "blocked");
+  assert.equal((await f.apply({ kind: "finish" })).state, "verified");
+});
+
+test("an open question blocks finishing a waiting goal until it is answered", async (t) => {
+  const f = await setup(t, "claude");
+  const g = await f.apply(create);
+  await f.apply(evidence(g));
+  await f.apply({ kind: "step", step: "Deployed", question: "Also delete the old data?" });
+  Object.assign(f.native, unfinished);
+  await f.read();
+  assert.equal((await f.reply()).canFinish, false);
+  await assert.rejects(f.apply({ kind: "finish" }));
+  await f.apply({ kind: "answer", answer: "Yes" });
+  assert.equal((await f.apply({ kind: "finish" })).state, "verified");
+});
+
+test("a blocked goal that the provider still holds cannot be finished", async (t) => {
+  for (const provider of ["claude", "codex"] as const) {
+    const f = await setup(t, provider);
+    await f.apply(create);
+    f.native.state = "blocked";
+    await f.read();
+    assert.equal((await f.reply()).canFinish, false);
+    await assert.rejects(f.apply({ kind: "finish" }));
+  }
 });

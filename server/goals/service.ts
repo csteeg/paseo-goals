@@ -28,6 +28,7 @@ import {
   submitEvidence,
   terminal,
   type SavedGoal,
+  canFinish,
 } from "./state.ts";
 
 export type GoalDeps = {
@@ -275,6 +276,7 @@ export class Goals {
       writable: write && writes && (!!g || !this.repo.incomplete),
       nativeRequired: nativeProvider(n),
       nativeCanQueue: canWaitForNative(n),
+      canFinish: !!g && canFinish(g, n),
       nativeAvailable:
         nativeProvider(n) &&
         !!n.threadId &&
@@ -490,8 +492,9 @@ export class Goals {
         requireGoal(g.state !== "draft" && (a.kind !== "confirm" || oldHead === g.head), "Recheck the current code.");
         submitEvidence(g, a, now());
       } else if (a.kind === "finish") {
-        requireGoal(!g.native && g.state === "active" && !g.question, "Verify the work first.");
+        requireGoal(canFinish(g, n), "Verify the work first.");
         g.state = "review";
+        recount(g);
       } else if (a.kind === "stop") {
         if ((g.state === "verified" || g.state === "completed") && g.native && !sameGoal(g, n))
           requireGoal(false, "The native goal changed. Check the session.");

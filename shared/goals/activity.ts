@@ -56,8 +56,6 @@ export function decision(mode: DecisionMode, goal: Pick<GoalDetail, "question" |
 export function completion(goal: GoalDetail): ResultCard | undefined {
   if (goal.stale || (goal.state !== "verified" && goal.state !== "completed")) return;
   return {
-    verification: goal.verification,
-    approved: goal.state === "verified" && !!goal.audit?.approved,
     report: goal.report,
     commit: goal.head,
   };

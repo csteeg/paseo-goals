@@ -141,12 +141,12 @@ test("a met or impossible Claude goal reads as ended, a capped one does not", ()
 
 test("stopping an old finished goal never clears a newer run with the same objective", async (t) => {
   const f = await setup(t, "claude");
-  f.prefs.verification = "off";
-  await f.apply(create);
+  const first = await f.apply(create);
+  await f.apply(evidence(first));
   Object.assign(f.native, { state: "complete", ended: true });
   await f.idle();
   const old = await f.read();
-  assert.equal(old.state, "completed");
+  assert.equal(old.state, "verified");
   const newer = await f.apply(create);
   f.use(await f.get(old.id));
   // Refused or applied locally, either way the newer run is left alone.
@@ -157,7 +157,6 @@ test("stopping an old finished goal never clears a newer run with the same objec
 
 test("a revision that the goal ended before is kept as a draft, not shown as completed", async (t) => {
   const f = await setup(t, "claude");
-  f.prefs.verification = "off";
   const g = await f.apply(create);
   f.native.busy = true;
   await f.apply({ kind: "revise", reason: "More", scope: { ...g.scope, objective: "Deploy and verify" } });
@@ -248,16 +247,6 @@ test("a finished goal without evidence waits, and closes once the evidence arriv
   assert.equal((await f.apply(evidence(waiting))).state, "verified");
 });
 
-test("the independent level does not close on the agent's evidence alone", async (t) => {
-  const f = await setup(t, "claude");
-  f.prefs.verification = "independent";
-  const g = await f.apply(create);
-  await f.apply(evidence(g));
-  Object.assign(f.native, { state: "complete", ended: true });
-  await f.idle();
-  assert.equal((await f.read()).state, "review");
-});
-
 test("answering a question asks for new evidence before the goal closes", async (t) => {
   const f = await setup(t, "codex");
   const g = await f.apply(create);
@@ -278,7 +267,7 @@ test("a code goal only closes on evidence tied to the current commit", () => {
   const close = (head: string | null, evidenceHead: string | null) => {
     const g = createRecord("a", n, scope, "O", null, new Date(0).toISOString());
     g.criteria = [{ id: "c", text: "C", source: "user", status: "reported", note: "n", at: "", head: evidenceHead }];
-    Object.assign(g, { state: "review", verification: "basic", head });
+    Object.assign(g, { state: "review", head });
     recount(g);
     return g.state;
   };

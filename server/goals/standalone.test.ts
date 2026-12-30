@@ -128,16 +128,10 @@ test("Session lookups retain history and request receipts across updates, reload
 
 test("Legacy switches are ignored while explicit host preferences survive upgrades", () => {
   const legacy = { c4: false, goalStandaloneDisabled: false };
-  assert.deepEqual(preferences.schema.parse(legacy), {
-    decisionMode: "independent",
-    goalMode: "smart",
-    verification: "basic",
-    autoRepair: false,
-    repairBudget: 2,
-  });
+  assert.deepEqual(preferences.schema.parse(legacy), { decisionMode: "independent", goalMode: "smart" });
   for (const goalMode of ["off", "monitor", "manual", "suggest", "smart", "always"]) {
     const saved = { goalMode, verification: "strict", autoRepair: true, repairBudget: 3 };
-    assert.deepEqual(preferences.schema.parse({ ...legacy, ...saved }), { ...saved, decisionMode: "independent" });
+    assert.deepEqual(preferences.schema.parse({ ...legacy, ...saved }), { goalMode, decisionMode: "independent" });
   }
 });
 
@@ -269,188 +263,6 @@ test("An old tool cannot read the scoped Goal or replay its receipt in a replace
   f.native.threadId = "replacement";
   await assert.rejects(f.goals.read(f.host, "test", undefined, via));
   await assert.rejects(f.goals.change(f.host, request, via));
-});
-
-async function waitForCheck(f: Awaited<ReturnType<typeof setup>>) {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const goal = (await f.goals.read(f.host, "test")).goal!;
-    if (goal.audit?.state !== "running") return goal;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw Error("Verification never settled");
-}
-const codeStart = { ...start, scope: { ...start.scope, requiresCode: true } };
-test("Independent uses a fresh read-only Codex agent once, keeps its verdict and cleans up", async (t) => {
-  const f = await setup(t);
-  f.prefs.verification = "independent";
-  f.deps.checkout = async () => "sha";
-  const g = await f.apply(codeStart);
-  let launches = 0,
-    archived = 0;
-  Object.assign(f.host, { providers: { listModels: async () => ({ models: [{ id: "test" }] }) } });
-  Object.assign(f.host.agents, {
-    create: async (opts: any) => {
-      launches++;
-      assert.equal(opts.parent, undefined);
-      assert.equal(opts.background, true);
-      assert.equal(opts.config.options.sandbox_mode, "read-only");
-      return {
-        id: "reviewer",
-        refresh: async () => ({ agent: { provider: "codex", background: true, metadata: opts.metadata, options: opts.config.options } }),
-        run: async (text: string) => {
-          const input = JSON.parse(text).data;
-          assert.equal(input.commit, "sha");
-          assert.equal(input.request, start.original);
-          assert.equal(input.history, undefined);
-          return {
-            status: "idle",
-            lastMessage: JSON.stringify({ items: [{ criterionId: g.criteria[0]!.id, result: "pass", finding: "Checked file" }] }),
-          };
-        },
-        archive: async () => archived++,
-      };
-    },
-  });
-  await f.apply({ kind: "finish" });
-  await Promise.all([f.goals.afterTurn(f.host, "test", true), f.goals.afterTurn(f.host, "test", true)]);
-  const done = await waitForCheck(f);
-  assert.equal(launches, 1);
-  assert.equal(archived, 1);
-  assert.equal(done.state, "verified");
-  assert.equal((await new Goals(f.deps).read(f.host, "test")).goal?.audit?.reviewer, "reviewer");
-  f.deps.checkout = async () => "next";
-  const next = (await f.goals.read(f.host, "test")).goal!;
-  assert.equal(next.state, "review");
-  assert.equal(next.confirmed, 0);
-  assert.equal(next.audit?.state, "obsolete");
-});
-test("Strict cannot be satisfied by the worker, even with prior user confirmations", async (t) => {
-  const f = await setup(t);
-  f.prefs.verification = "strict";
-  const g = await f.apply(start);
-  const criterionId = g.criteria[0]!.id;
-  await f.apply({ kind: "confirm", criterionId, note: "Manual" });
-  f.deps.inspect = async () => ({ reviewer: "b", report: { items: [{ criterionId, result: "pass", finding: "source checked" }] } });
-  await f.apply({ kind: "finish" });
-  const reviewed = await waitForCheck(f);
-  assert.equal(reviewed.state, "review");
-  const request = {
-    agentId: "test",
-    id: g.id,
-    requestId: "approve",
-    revision: reviewed.revision,
-    action: { kind: "approveVerification" as const },
-  };
-  const via = { nonce: f.goals.opened("test", false), mode: "smart" as const };
-  await assert.rejects(f.goals.change(f.host, request, via));
-  assert.equal((await f.goals.change(f.host, request)).goal?.state, "verified");
-});
-test("Reject a late result on another commit, incomplete checks, self-verification and provider errors", async (t) => {
-  for (const kind of ["late", "missing", "self", "timeout", "duplicate", "extra", "unknown"]) {
-    const f = await setup(t);
-    f.prefs.verification = "independent";
-    let head = "one";
-    f.deps.checkout = async () => head;
-    const g = await f.apply(codeStart);
-    let count = 0;
-    f.deps.inspect = async () => {
-      count++;
-      if (kind === "timeout") throw Error("private diagnostic");
-      if (kind === "late") head = "two";
-      const item = {
-        criterionId: g.criteria[0]!.id,
-        result: kind === "unknown" ? ("unknown" as const) : ("pass" as const),
-        finding: "test",
-      };
-      return {
-        reviewer: kind === "self" ? "test" : "other",
-        report: {
-          items:
-            kind === "missing"
-              ? []
-              : kind === "duplicate"
-                ? [item, item]
-                : kind === "extra"
-                  ? [item, { ...item, criterionId: "zz" }]
-                  : [item],
-        },
-      };
-    };
-    await f.apply({ kind: "finish" });
-    const result = await waitForCheck(f);
-    assert.equal(result.state, "review", kind);
-    assert.equal(result.confirmed, 0);
-    assert.ok(!JSON.stringify(result).includes("private diagnostic"));
-    assert.equal(count, 1);
-  }
-});
-test("Opt-in repair goes only to the original idle chat, once per failure and within budget", async (t) => {
-  for (const budget of [0, 2]) {
-    const f = await setup(t);
-    Object.assign(f.prefs, { verification: "independent", autoRepair: true, repairBudget: budget });
-    f.deps.checkout = async () => "one";
-    const g = await f.apply(codeStart);
-    const sent: string[] = [];
-    const original = f.host.agents.ref("test");
-    Object.assign(f.host.agents, {
-      ref: (id: string) => {
-        assert.equal(id, "test");
-        return { ...original, queue: { list: async () => ({ items: [] }) }, send: async (text: string) => sent.push(text) };
-      },
-    });
-    f.deps.inspect = async () => ({
-      reviewer: "other",
-      report: { items: [{ criterionId: g.criteria[0]!.id, result: "fail", finding: "untrusted finding" }] },
-    });
-    await f.apply({ kind: "finish" });
-    const first = await waitForCheck(f);
-    await f.goals.change(f.host, {
-      agentId: "test",
-      id: first.id,
-      revision: first.revision,
-      requestId: "again",
-      action: { kind: "verify" },
-    });
-    const second = await waitForCheck(f);
-    assert.equal(sent.length, budget ? 1 : 0);
-    assert.equal(second.repairs, sent.length);
-    assert.equal(second.state, "review");
-    assert.ok(!sent.join("").includes("untrusted"));
-  }
-});
-test("Off records completion without claiming verification", async (t) => {
-  const f = await setup(t);
-  f.prefs.verification = "off";
-  await f.apply(start);
-  const result = await f.apply({ kind: "finish" });
-  assert.equal(result.state, "completed");
-  assert.equal(result.confirmed, 0);
-  assert.equal(result.audit, null);
-});
-
-test("Stop cancels verification and late success cannot restart or finish a Goal", async (t) => {
-  const f = await setup(t);
-  f.prefs.verification = "independent";
-  const g = await f.apply(start);
-  let aborted = false;
-  f.deps.inspect = async (_p, _g, _cwd, signal) => {
-    await new Promise<void>((resolve) =>
-      signal.addEventListener(
-        "abort",
-        () => {
-          aborted = true;
-          resolve();
-        },
-        { once: true },
-      ),
-    );
-    return { reviewer: "other", report: { items: [{ criterionId: g.criteria[0]!.id, result: "pass", finding: "late" }] } };
-  };
-  await f.apply({ kind: "finish" });
-  await new Promise((r) => setImmediate(r));
-  await f.apply({ kind: "stop" });
-  assert.equal(aborted, true);
-  assert.equal((await f.goals.read(f.host, "test")).goal?.state, "stopped");
 });
 
 test("The board and composers share snapshots and receive changes without scanning provider sessions", async (t) => {
@@ -612,7 +424,7 @@ test("Per-step progress is distinct from evidence, survives reload and ignores r
   await assert.rejects(f.apply({ ...action, choices: ["No question"] }));
 });
 
-test("A completion card retains relative file names and verification without leaking into board summaries", async (t) => {
+test("A completion card retains relative file names without leaking into board summaries", async (t) => {
   const f = await setup(t);
   const g = await f.apply(start);
   const step = { kind: "step" as const, step: "Delivered", question: null };
@@ -631,7 +443,6 @@ test("A completion card retains relative file names and verification without lea
   const restored = new Goals(f.deps);
   await restored.init();
   const result = restored.result(g.id);
-  assert.equal(result?.verification, "basic");
   assert.deepEqual(result?.report?.files, ["report.txt"]);
   assert.ok(!JSON.stringify(result).includes("private contents"));
   assert.ok(!JSON.stringify(restored.summaries()).includes("report.txt"));
@@ -639,9 +450,8 @@ test("A completion card retains relative file names and verification without lea
 
 test("Scoped subscriptions skip unrelated changes and deliver the latest result without fetching the provider", async (t) => {
   const f = await setup(t);
-  f.prefs.verification = "off";
   const stop = new AbortController();
-  const rows: { goals: { state: string }[]; result?: { verification: string } }[] = [];
+  const rows: { goals: { state: string }[]; result?: { report: unknown } }[] = [];
   let subscribe: (input: { agentId: string }, ctx: object) => void = () => assert.fail();
   const engine = registerGoals(
     {
@@ -670,6 +480,14 @@ test("Scoped subscriptions skip unrelated changes and deliver the latest result 
     requestId: "finish",
     id: created.goal!.id,
     revision: created.goal!.revision,
+    action: { kind: "confirm", criterionId: created.goal!.criteria[0]!.id, note: "Checked" },
+  });
+  await tick();
+  await engine.goals.change(f.host, {
+    agentId: "test",
+    requestId: "close",
+    id: created.goal!.id,
+    revision: created.goal!.revision + 1,
     action: { kind: "finish" },
   });
   await tick();
@@ -681,9 +499,9 @@ test("Scoped subscriptions skip unrelated changes and deliver the latest result 
   assert.equal(other, 1);
   assert.deepEqual(
     rows.map((row) => row.goals[0]?.state),
-    [undefined, "active", "completed"],
+    [undefined, "active", "active", "verified"],
   );
-  assert.equal(rows[2]?.result?.verification, "off");
+  assert.equal(rows[3]?.result?.report, null);
 });
 
 test("questions survive independent milestones and a restart without creating an answer", async (t) => {

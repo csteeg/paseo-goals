@@ -96,8 +96,6 @@ function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string, sett
                 choices: full || g.question ? g.choices : undefined,
                 recommendation: g.recommendation,
                 message: full ? g.message : g.message || undefined,
-                verification: g.verification,
-                findings: g.audit?.state === "failed" ? g.audit.items : full ? [] : undefined,
                 native: g.native && !g.stale,
                 nativeActive: g.native && !g.stale && g.state === "active",
                 nativeStart: g.nativeStart,

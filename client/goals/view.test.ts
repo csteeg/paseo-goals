@@ -255,8 +255,7 @@ test("actions count a goal once, prefer questions and distinguish a stalled job 
   const blocked = { ...first, id: "b", steps: countSteps([{ status: "blocked" }]) };
   const stale = { ...question, id: "s", stale: true };
   const stopped = { ...first, id: "final", state: "stopped" as const };
-  const checking = { ...first, id: "v", state: "review" as const, checking: true };
-  const index = boardActions([first, question, blocked, stale, stopped, checking], new Set([first.id, "q"]));
+  const index = boardActions([first, question, blocked, stale, stopped], new Set([first.id, "q"]));
   assert.equal(index.size, 4);
   assert.deepEqual(
     [...index.values()].map((point) => point.kind),
@@ -283,9 +282,6 @@ test("the ring distinguishes decisions, review, pending verification and actual 
   assert.equal(ringMark({ ...first, scopeChange: true }), "review");
   const ready = { ...first, state: "review" as const, confirmed: 3 };
   assert.equal(ringMark(ready), "review");
-  const checking = { ...ready, checking: true };
-  assert.equal(ringMark(checking), "pending");
-  assert.match(sessionStatus(checking).title, /Verification in progress/);
   assert.equal(ringMark({ ...first, state: "completed" }), "progress");
   assert.equal(ringMark({ ...first, state: "verified" }), "verified");
   assert.equal(ringMark({ ...first, state: "verified", stale: true }), "status");

@@ -25,12 +25,6 @@ const duration = (seconds: number) => (seconds < 60 ? Math.floor(seconds) + " s"
 const status = { open: "Open", reported: "Reported by agent", confirmed: "Confirmed", failed: "Failed", stale: "Recheck" };
 const origin = { story: "Story", user: "Request", ci: "CI" };
 const actor = { user: "User", agent: "Agent", provider: "Provider" };
-const checkedBy: Record<Detail["verification"], string> = {
-  off: "Nobody has to check these: the goal completes when the agent finishes. You can still confirm or reject one.",
-  basic: "The goal closes by itself once the work is finished and every criterion has evidence. Reject one if it is wrong.",
-  independent: "A separate Codex agent checks these after the work is finished. You can also confirm or reject one yourself.",
-  strict: "A separate Codex agent checks these after the work is finished. Then you approve the result.",
-};
 const removeIcons: Record<ReturnType<typeof goalControls>["removeLabel"], string> = {
   "Clear native goal": "Eraser",
   "Delete history": "Trash2",
@@ -237,15 +231,7 @@ function RecordView({
   const result = completion(goal);
   const blocked = goal.plan.find((item) => item.status === "blocked");
   const canConfirm = !goal.stale && (goal.scope.requiresCode === false || !!goal.head);
-  // Only the independent levels run a check of their own. The others just reread the commit and PR.
-  const independent = goal.verification === "independent" || goal.verification === "strict";
-  const verifyLabel = !independent
-    ? goal.scope.requiresCode === false
-      ? "Recheck"
-      : "Recheck code"
-    : goal.state === "review"
-      ? "Verify independently"
-      : "Verify";
+  const verifyLabel = goal.scope.requiresCode === false ? "Recheck" : "Recheck code";
   const command = (label: string, icon: string, action: GoalAction, primary = false) => (
     <Action c={c} label={label} icon={icon} primary={primary} disabled={busy} onPress={() => void submit(action)} />
   );
@@ -336,42 +322,6 @@ function RecordView({
           {goal.scope.constraints}
         </Text>
       )}
-      <View style={{ gap: 6, borderColor: c.border, borderWidth: 1, borderRadius: 10, padding: 12 }}>
-        <Text style={{ color: c.foreground, fontWeight: "600" }}>
-          Verification · {goal.verification}
-          {goal.repairs > 0 ? " · Repair attempts: " + goal.repairs : ""}
-        </Text>
-        {goal.audit && (
-          <>
-            <Text style={{ color: goal.audit.state === "passed" ? c.statusSuccess : c.statusWarning }}>
-              {goal.audit.state === "obsolete" ? "This check is out of date. Run it again." : goal.audit.message}
-            </Text>
-            {goal.audit.reviewer && (
-              <Text selectable style={muted}>
-                Codex · {goal.audit.reviewer} · {date(goal.audit.at)}
-              </Text>
-            )}
-            {goal.audit.items.map((v) => (
-              <View key={v.criterionId} style={{ gap: 2 }}>
-                <Text style={{ color: v.result === "pass" ? c.statusSuccess : c.statusWarning }}>
-                  {v.result === "pass" ? "Passed" : v.result === "fail" ? "Failed" : "Insufficient evidence"} ·{" "}
-                  {goal.criteria.find((x) => x.id === v.criterionId)?.text}
-                </Text>
-                <Text selectable style={{ color: c.foreground }}>
-                  {v.finding}
-                </Text>
-              </View>
-            ))}
-            {goal.audit.state === "passed" &&
-              goal.verification === "strict" &&
-              !goal.audit.approved &&
-              writable &&
-              goal.state === "review" &&
-              canConfirm &&
-              command("Approve and finish", "ShieldCheck", { kind: "approveVerification" }, true)}
-          </>
-        )}
-      </View>
       {writable && goal.native && goal.provider === "claude" && !final && (
         <Text style={muted}>Pausing stops the current Claude run. Resuming starts the same goal again.</Text>
       )}
@@ -381,11 +331,7 @@ function RecordView({
         {canEdit && (goal.state !== "draft" || goal.stale) && canRevise(goal) && (
           <Action c={c} label="Revise" icon="Pencil" disabled={busy} onPress={edit} />
         )}
-        {actions.verify &&
-          (goal.state !== "draft" || goal.stale) &&
-          goal.audit?.state !== "running" &&
-          goal.audit?.state !== "passed" &&
-          command(verifyLabel, independent ? "ShieldCheck" : "RefreshCw", { kind: "verify" })}
+        {actions.verify && (goal.state !== "draft" || goal.stale) && command(verifyLabel, "RefreshCw", { kind: "verify" })}
         {writable && !goal.native && goal.state === "active" && !goal.question && command("Finish work", "Flag", { kind: "finish" })}
         {actions.remove && !confirm && (
           <Action
@@ -419,7 +365,11 @@ function RecordView({
         </View>
       )}
       <Text style={heading}>Acceptance criteria</Text>
-      {!!goal.criteria.length && <Text style={muted}>{checkedBy[goal.verification]}</Text>}
+      {!!goal.criteria.length && (
+        <Text style={muted}>
+          The goal closes by itself once the work is finished and every criterion has evidence. Reject one if it is wrong.
+        </Text>
+      )}
       {!!goal.head && (
         <Text selectable style={muted}>
           Commit {goal.head}
@@ -445,7 +395,7 @@ function RecordView({
           busy={busy}
           canConfirm={canConfirm}
           writable={canEdit && goal.state !== "draft"}
-          rejectOnly={data.writable && !goal.story && goal.state === "verified" && goal.verification === "basic"}
+          rejectOnly={data.writable && !goal.story && goal.state === "verified"}
         />
       ))}
       <Action c={c} label={history ? "Hide history" : "Show request and history"} icon="History" onPress={() => setHistory(!history)} />

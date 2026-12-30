@@ -5,9 +5,6 @@ export type Host = PluginHandlerContext["paseo"];
 export type Preferences = {
   goalMode: GoalMode;
   decisionMode?: DecisionMode;
-  verification?: "off" | "basic" | "independent" | "strict";
-  autoRepair?: boolean;
-  repairBudget?: number;
 };
 export type StorySource = { revision: number; criteria: string[] };
 export type CheckResult = { url: string; head: string; checks: string; at: string | null };

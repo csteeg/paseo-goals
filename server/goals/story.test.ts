@@ -509,43 +509,6 @@ test("A reassigned story cannot mutate old evidence or dispatch queued native wo
   assert.equal(f.sent.length, 0);
 });
 
-test("Native completion triggers exactly one independent check. Restart and late source changes require fresh evidence", async (t) => {
-  const f = await fixture(t);
-  f.agent.labels["c4-target"] = "AB#7";
-  Object.assign(f.settings, { verification: "independent" });
-  let release!: () => void;
-  const wait = new Promise<void>((ok) => {
-    release = ok;
-  });
-  let launches = 0;
-  f.deps.inspect = async (_p, g) => {
-    launches++;
-    await wait;
-    return {
-      reviewer: "verifier",
-      report: { items: g.criteria.map((c) => ({ criterionId: c.id, result: "pass" as const, finding: "checked" })) },
-    };
-  };
-  const goal = await f.apply(start);
-  f.n.state = "complete";
-  await Promise.all([f.goals.afterTurn(f.p, "a", true), f.goals.afterTurn(f.p, "a", true)]);
-  const running = await f.refresh();
-  assert.equal(running.audit?.state, "running");
-  assert.equal(launches, 1);
-  f.facts.source = { revision: 2, criteria: ["different"] };
-  release();
-  for (let i = 0; i < 100 && (await f.refresh()).audit?.state === "running"; i++) await new Promise((r) => setTimeout(r, 10));
-  const result = await f.refresh();
-  assert.equal(result.audit?.state, "obsolete");
-  assert.equal(result.state, "review");
-  assert.equal(result.confirmed, 0);
-  assert.equal(result.id, goal.id);
-  assert.equal(f.sent.length, 1);
-  const restored = new Goals(f.deps);
-  await restored.afterTurn(f.p, "a", true);
-  assert.equal(launches, 1);
-});
-
 test("Plan and CI notifications skip unrelated goals, Git, provider and acceptance-criteria reads", async (t) => {
   const f = await fixture(t, "local");
   f.agent.labels["c4-target"] = "AB#7";

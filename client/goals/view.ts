@@ -43,7 +43,7 @@ export function actionPoint(goal: GoalSummary, stalled = false) {
   if (goalQuestion(goal)) return { label: "Needs input", kind: "question" } as const;
   if (goal.state === "blocked" || goal.state === "limited") return { label: goalStateLabel(goal), kind: "blocked" } as const;
   if (goal.state === "active" && goal.steps?.blocked) return { label: "Step blocked", kind: "blocked" } as const;
-  if (goal.state === "review" && !goal.checking) return { label: "Needs review", kind: "review" } as const;
+  if (goal.state === "review") return { label: "Needs review", kind: "review" } as const;
   if (goal.state === "draft") return { label: "Review proposal", kind: "review" } as const;
   if (goal.state === "active" && stalled) return { label: "No recent progress", kind: "stalled" } as const;
   return null;
@@ -70,7 +70,7 @@ export function sessionPercent(goal?: GoalSummary) {
 export function sessionStatus(goal?: GoalSummary, stalled = false) {
   const percent = sessionPercent(goal);
   if (!goal) return { percent, title: "Set a goal" };
-  const state = goal.checking && !goal.stale ? "Verification in progress" : goalStateLabel(goal);
+  const state = goalStateLabel(goal);
   const notice = actionPoint(goal, stalled)?.label;
   const basis = goal.state === "verified" ? "" : goal.steps?.total ? " of execution plan" : " of criteria confirmed";
   const progress = percent === null ? "" : percent + "%" + basis;

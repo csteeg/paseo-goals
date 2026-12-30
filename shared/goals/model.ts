@@ -26,7 +26,6 @@ export const goalSummary = z.object({
   native: z.boolean(),
   nativeStart: z.enum(["queued", "confirming", "unconfirmed", "failed"]).optional(),
 });
-export const verificationMode = z.enum(["off", "basic", "independent", "strict"]);
 const percent = z.number().int().min(0).max(100).optional();
 export const decisionMode = z.enum(["wait", "independent", "recommendation"]);
 export type DecisionMode = z.infer<typeof decisionMode>;
@@ -50,15 +49,12 @@ const planUpdate = planItem.pick({ status: true, progress: true }).extend({ id: 
 const choices = z.array(text(160)).max(5);
 const deliverables = z.object({ summary: text(600), files: z.array(text(260)).max(12) });
 export const resultCard = z.object({
-  verification: verificationMode,
-  approved: z.boolean(),
   report: deliverables.nullable(),
   commit: z.string().nullable(),
 });
 export type ResultCard = z.infer<typeof resultCard>;
 export const liveGoal = goalSummary.extend({
   scopeChange: z.boolean().optional(),
-  checking: z.boolean().optional(),
   reported: z.number().int().nonnegative().optional(),
   progressAt: z.string().optional(),
   steps: z
@@ -100,18 +96,6 @@ export const goalVersion = z.object({
   criteria: z.array(criterion),
   revision: z.number(),
 });
-export const verdict = z.strictObject({ criterionId: text(80), result: z.enum(["pass", "fail", "unknown"]), finding: text(600) });
-export const report = z.strictObject({ items: z.array(verdict).min(1).max(81) });
-export const audit = z.object({
-  token: z.string(),
-  fingerprint: z.string(),
-  state: z.enum(["running", "passed", "failed", "error", "obsolete"]),
-  reviewer: z.string().nullable(),
-  at: z.string(),
-  approved: z.boolean(),
-  items: z.array(verdict),
-  message: z.string(),
-});
 export const goalDetail = goalSummary.extend({
   progressAt: z.string().optional(),
   choices: choices.default([]),
@@ -126,9 +110,6 @@ export const goalDetail = goalSummary.extend({
     .nullable()
     .default(null),
   report: deliverables.nullable().default(null),
-  verification: verificationMode.default("basic"),
-  audit: audit.nullable().default(null),
-  repairs: z.number().int().nonnegative().default(0),
   pendingScope: goalScope.nullable(),
   plan: z.array(planStep),
   scope: goalScope,
@@ -166,19 +147,7 @@ export const goalAction = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("mode"), mode: goalMode.nullable() }),
   z.object({ kind: z.literal("suggest") }),
   z.object({
-    kind: z.enum([
-      "start",
-      "pause",
-      "resume",
-      "stop",
-      "verify",
-      "finish",
-      "acceptSource",
-      "delete",
-      "acceptRevision",
-      "dismissRevision",
-      "approveVerification",
-    ]),
+    kind: z.enum(["start", "pause", "resume", "stop", "verify", "finish", "acceptSource", "delete", "acceptRevision", "dismissRevision"]),
   }),
 ]);
 export type GoalAction = z.infer<typeof goalAction>;

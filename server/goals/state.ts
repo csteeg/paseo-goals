@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   goalDetail,
@@ -18,7 +18,6 @@ export const command = z.discriminatedUnion("kind", [
   z.object({ kind: z.enum(["pause", "resume", "clear"]) }),
 ]);
 export const savedGoal = goalDetail.extend({
-  failureKeys: z.array(z.string()).default([]),
   createdAt: z.string(),
   target: z.number().int().positive().nullable().optional(),
   sourceStale: z.boolean(),
@@ -147,47 +146,18 @@ export function archiveScope(g: SavedGoal, actor: "agent" | "user", reason: stri
   requireGoal(g.history.length < 60, "Version history is full. Finish this goal and start a new one.");
   g.history.push({ at: g.updatedAt, actor, reason, revision: g.revision, scope: g.scope, criteria: structuredClone(g.criteria) });
 }
-export function fingerprint(g: SavedGoal) {
-  return createHash("sha256")
-    .update(
-      JSON.stringify([
-        g.id,
-        g.thread,
-        g.story,
-        g.storyRevision,
-        g.scope,
-        g.history.length,
-        g.head,
-        g.criteria.map((c) => [c.id, c.text, c.source]),
-      ]),
-    )
-    .digest("hex");
-}
 export function recount(g: SavedGoal) {
   g.total = g.criteria.length;
   g.confirmed = g.criteria.filter((c) => c.status === "confirmed").length;
-  // Basic closes on the agent's own evidence: nobody clicks through criteria. The user can still reject.
+  // A goal closes on the agent's own evidence: nobody clicks through criteria. The user can still reject.
   // Story goals stay manual, C4 reads their state.
   // Evidence on a dirty tree has no commit behind it and turns stale on the next read.
   const anyCommit = g.scope.requiresCode === false && !g.scope.checkPr;
   const passed = (c: Criterion) =>
     c.status === "confirmed" ||
-    (g.verification === "basic" &&
-      !g.story &&
-      c.source !== "ci" &&
-      c.status === "reported" &&
-      (anyCommit || (!!g.head && c.head === g.head)));
+    (!g.story && c.source !== "ci" && c.status === "reported" && (anyCommit || (!!g.head && c.head === g.head)));
   const verified = g.total > 0 && g.criteria.every(passed) && !g.question && !g.pendingScope && !g.incoming && !g.stale && !g.pending;
-  if (g.state === "verified" || g.state === "review" || g.state === "completed") {
-    if (g.verification === "off" && !g.stale && !g.incoming && !g.pendingScope && !g.pending && !g.question) {
-      g.state = "completed";
-      return;
-    }
-    const valid =
-      g.verification === "basic" ||
-      (g.audit?.state === "passed" && g.audit.fingerprint === fingerprint(g) && (g.verification === "independent" || g.audit.approved));
-    g.state = verified && valid ? "verified" : "review";
-  }
+  if (g.state === "verified" || g.state === "review") g.state = verified ? "verified" : "review";
 }
 export function staleEvidence(g: SavedGoal) {
   for (const c of g.criteria) if (c.status === "confirmed" || c.status === "failed" || c.status === "reported") c.status = "stale";
@@ -202,7 +172,6 @@ export function sourceChanged(g: SavedGoal, value: StorySource) {
 export function assess(g: SavedGoal, head: string | null, pr: CheckResult | null, now: string) {
   criteriaFor(g);
   const needsCode = g.scope.requiresCode !== false || g.scope.checkPr;
-  if (g.audit && (g.head !== head || g.incoming || g.audit.fingerprint !== fingerprint(g))) g.audit.state = "obsolete";
   if (needsCode && (!head || g.head !== head)) staleEvidence(g);
   g.head = head;
   const ci = g.criteria.find((c) => c.source === "ci");
@@ -228,7 +197,6 @@ export function submitEvidence(g: SavedGoal, a: Extract<GoalAction, { criterionI
       "Check the current requirements and clean commit first.",
     );
   if (a.kind === "evidence") requireGoal(c.status !== "confirmed" && c.status !== "failed", "This criterion has already been reviewed.");
-  if (g.audit) g.audit.state = "obsolete";
   c.status = a.kind === "confirm" ? "confirmed" : a.kind === "reject" ? "failed" : "reported";
   c.note = a.note;
   c.at = now;

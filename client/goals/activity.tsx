@@ -100,10 +100,7 @@ export function Result({ goal, result, c, onOpened }: { onOpened?: () => void; g
       <Text selectable style={{ color: c.foreground, fontWeight: "600" }}>
         {goal.title}
       </Text>
-      <Text style={{ color: c.foregroundMuted }}>
-        {goalCountLabel(goal)} · Verification {result.verification}
-        {result.approved ? " · Approved" : ""}
-      </Text>
+      <Text style={{ color: c.foregroundMuted }}>{goalCountLabel(goal)}</Text>
       {unchecked && <Text style={{ color: c.foregroundMuted }}>Closed on the agent’s evidence. You have not checked it yourself.</Text>}
       {!!result.report && (
         <Text selectable style={{ color: c.foreground }}>

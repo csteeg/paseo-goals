@@ -27,7 +27,6 @@ export function ringMark(goal: GoalSummary | undefined, stalled = false): Mark {
   if (goal.stale || goal.state === "conflict") return "status";
   const point = actionPoint(goal, stalled);
   if (point) return point.kind;
-  if (goal.checking) return "pending";
   switch (goal.state) {
     case "pending":
     case "paused":

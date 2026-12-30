@@ -261,6 +261,18 @@ test("Claude clears a saved goal and starts a fresh one under a new id", async (
   assert.deepEqual(host.sent, ["/goal clear", "/goal Doel"]);
 });
 
+test("a /goal clear that arrives after Claude ended the goal counts as confirmed", async (t) => {
+  const { host, api, read } = await profile(t, "claude");
+  const project = join(host.home, "projects", host.home.replace(/[^a-zA-Z0-9]/g, "-"));
+  await mkdir(project, { recursive: true });
+  const file = join(project, thread + ".jsonl");
+  await writeFile(file, record(false, { sentinel: true }) + "\n");
+  host.respond = async () => appendFile(file, [record(true), reset({ commandRun: { command: "goal", args: "clear" } }), ""].join("\n"));
+  const result = await changeNative(api, agentId, await read(), { kind: "clear" }, owner);
+  assert.equal(result.cleared, true);
+  assert.deepEqual(host.sent, ["/goal clear"]);
+});
+
 test("Idle listeners are bounded, event driven and released on cancellation or timeout", async () => {
   for (const abort of [true, false]) {
     let listeners = 0,

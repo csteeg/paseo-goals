@@ -18,7 +18,7 @@ const codexRow = z.object({
 });
 type State = "active" | "paused" | "blocked" | "complete" | "limited";
 // ended: the provider dropped the goal (met or impossible), only its transcript record is left.
-// cleared: a person ran /goal clear after that. Claude then only answers that there is no goal.
+// cleared: a later /goal clear was answered with "No goal set", so Claude holds nothing either.
 export type ObservedGoal = { id: string; objective: string; state: State; seconds: number | null; ended?: boolean; cleared?: boolean };
 const missing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === "ENOENT";
 const invalid = () => new Error("Unrecognized goal storage format.");
@@ -111,7 +111,7 @@ const verdict = z.object({
   }),
 });
 
-const goalMarkers = ["goal_status", "A hook blocked the turn", "No goal set"];
+const goalMarkers = ["goal_status", "A hook blocked the turn", "stdout>No goal set"];
 const nothingToClear = z.object({
   type: z.literal("system"),
   subtype: z.literal("local_command"),

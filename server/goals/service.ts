@@ -411,6 +411,7 @@ export class Goals {
           "This goal is complete or belongs to another session.",
         );
         observe(g, n);
+        requireGoal(g.state !== "stopped" || a.kind === "stop");
         requireGoal(
           !g.pending || a.kind === "verify" || a.kind === "stop" || (a.kind === "step" && !g.dispatched && g.pending.kind === "create"),
           "A change is already pending.",

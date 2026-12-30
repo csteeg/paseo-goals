@@ -359,3 +359,35 @@ test("a blocked or paused goal tells the agent how the user can get another goal
     assert.equal((await f.apply(create)).state, "active");
   }
 });
+
+test("a clear of an ended goal also settles a Stop that was sent but never confirmed", async (t) => {
+  const f = await setup(t, "claude");
+  await f.apply(create);
+  f.delivery.confirmed = false;
+  assert.equal((await f.apply({ kind: "stop" })).state, "pending");
+  Object.assign(f.native, { state: "blocked", ended: true });
+  assert.equal((await f.read()).state, "pending");
+  f.native.cleared = true;
+  assert.equal((await f.read()).state, "stopped");
+});
+
+test("a finished goal with all evidence stays done when it is cleared before the next check", async (t) => {
+  const f = await setup(t, "claude");
+  const g = await f.apply(create);
+  await f.apply(evidence(g));
+  Object.assign(f.native, { state: "complete", ended: true, cleared: true });
+  assert.equal((await f.read()).state, "verified");
+});
+
+test("clearing another goal does not close this one, and a cleared goal takes no more evidence", async (t) => {
+  const other = await setup(t, "claude");
+  await other.apply(create);
+  Object.assign(other.native, { objective: "Something else", state: "blocked", ended: true, cleared: true });
+  assert.equal((await other.read()).state, "conflict");
+
+  const f = await setup(t, "claude");
+  const g = await f.apply(create);
+  Object.assign(f.native, { state: "blocked", ended: true, cleared: true });
+  await assert.rejects(f.apply(evidence(g)), /goal changed/);
+  assert.equal((await f.read()).state, "stopped");
+});

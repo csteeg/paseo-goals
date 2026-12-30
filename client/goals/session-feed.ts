@@ -3,7 +3,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import type { GoalSummary } from "../../shared/goals/model.ts";
 import { goalsWatch } from "../../shared/rpc/goals.ts";
 
-type Feed = { goals: GoalSummary[]; c4Available?: boolean };
+type Feed = { goals: GoalSummary[] };
 const empty: Feed = { goals: [] };
 
 // One subscription per visible session.

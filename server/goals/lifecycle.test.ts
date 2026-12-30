@@ -15,7 +15,8 @@ import type { GoalAction, GoalDetail, GoalScope } from "../../shared/goals/model
 import { Goals, type GoalDeps } from "./service.ts";
 import { NativeNotReady, type NativeCommand, type NativeSnapshot } from "./provider.ts";
 
-import { eligible, agentAllowed, targetOf } from "./policy.ts";
+import { agentAllowed } from "./policy.ts";
+import { eligible } from "../../shared/goals/routing.ts";
 import { registerGoals } from "./integration.ts";
 import type { PluginServerContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 
@@ -25,23 +26,14 @@ const scope: GoalScope = {
   objective: "Herstel het filter",
   constraints: "Geen PR aanmaken",
   criteria: ["Desktop", "Mobiel"],
-  checkPr: false,
   requiresCode: true,
 };
 const start: GoalAction = { kind: "create", scope, original: "Los het op. Geen PR aanmaken." };
-const url = "https://github.com/example-org/test/pull/42";
 async function fixture(t: TestContext, provider = "codex") {
-  const folder = await mkdtemp(join(tmpdir(), "c4-goal-"));
+  const folder = await mkdtemp(join(tmpdir(), "paseo-goals-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const settings = { ...DEFAULT_SETTINGS, goalMode: "smart" as const };
-  const work = { Id: 7, Organization: "example-org", Project: "Test", LinkedPrUrls: [url] };
-  const row = { Url: url, State: "open", HeadSha: "a", Checks: "passing" };
-  const snapshot = {
-    workItems: { data: { Items: [work], Parents: [] }, stale: false },
-    myPullRequests: { data: [row], at: new Date().toISOString(), stale: false },
-    reviewCandidates: { data: [], stale: false },
-  };
-  const agent = { provider, cwd: folder, workspaceId: "ws", labels: { "c4-target": "AB#88" } as Record<string, string>, metadata: {} };
+  const agent = { provider, cwd: folder, workspaceId: "ws", labels: {} as Record<string, string>, metadata: {} };
   const p = { agents: { ref: (id: string) => ({ refresh: async () => ({ agent: { ...agent, id } }) }) } } as unknown as Paseo;
   const sent: NativeCommand[] = [];
   const n: NativeSnapshot = {
@@ -55,37 +47,24 @@ async function fixture(t: TestContext, provider = "codex") {
     objective: null,
     seconds: null,
   };
-  const facts = { head: "a" as string | null, source: { revision: 1, criteria: ["Eis"] }, owner: true };
-  const storyKeyFor = (id: number | null) =>
-    id === work.Id && snapshot.workItems.data.Items.length === 1 ? { id, organization: work.Organization, project: work.Project } : null;
+  const facts = { head: "a" as string | null, owner: true };
   const deps: GoalDeps = {
     folder,
     settings: async () => settings,
     owned: async () => facts.owner,
-    sources: {
-      plan: () => null,
-      resolve: (id) => storyKeyFor(id),
-      checks: (key, locked) =>
-        key && (!locked || locked === row.Url)
-          ? { url: row.Url, head: row.HeadSha, checks: row.Checks, at: snapshot.myPullRequests.at }
-          : null,
-      story: async () => facts.source,
-    },
     read: async () => ({ ...n }),
     checkout: async () => facts.head,
     change: async (_p, _id, _expected, cmd, guard) => {
       assert.ok(await guard());
       sent.push(cmd);
-      if (cmd.kind === "clear" || (cmd.kind === "pause" && provider === "claude")) {
+      if (cmd.kind === "clear") {
         n.objective = null;
         n.id = null;
         n.state = "none";
       } else {
-        if ("objective" in cmd) {
-          n.objective = cmd.objective;
-          n.id = randomUUID();
-        }
-        n.state = cmd.kind === "pause" ? "paused" : "active";
+        n.objective = cmd.objective;
+        n.id = randomUUID();
+        n.state = "active";
       }
       return { ...n };
     },
@@ -101,10 +80,10 @@ async function fixture(t: TestContext, provider = "codex") {
     current = (await goals.read(p, "a")).goal;
     return current!;
   }
-  return { goals, deps, facts, p, n, sent, agent, apply, refresh, row, snapshot, settings };
+  return { goals, deps, facts, p, n, sent, agent, apply, refresh, settings };
 }
 
-test("G02/06/09: collect evidence, reload, propose scope changes and approve explicitly", async (t) => {
+test("G02/06/09: collect evidence and reload", async (t) => {
   const f = await fixture(t);
   const g = await f.apply(start);
   assert.equal(g.state, "active");
@@ -119,25 +98,6 @@ test("G02/06/09: collect evidence, reload, propose scope changes and approve exp
   assert.equal(accepted.confirmed, 1);
   assert.equal(f.goals.summaries()[0]?.reported, 0);
   assert.equal(f.goals.summaries()[0]?.confirmed, 1);
-  const nonce = f.goals.opened("a", false);
-  const proposal = await f.goals.change(
-    f.p,
-    {
-      agentId: "a",
-      id: g.id,
-      revision: accepted.revision,
-      requestId: "suggest",
-      action: { kind: "revise", scope: { ...scope, criteria: ["Desktop"] }, reason: "Aanpassing" },
-    },
-    { nonce, mode: "smart" },
-  );
-  assert.equal(proposal.goal?.total, 2);
-  assert.equal(f.sent.length, 1);
-  await f.refresh();
-  const revised = await f.apply({ kind: "acceptRevision" });
-  assert.equal(revised.total, 1);
-  assert.equal(revised.history[0]?.criteria.length, 2);
-  assert.equal(revised.original, start.original);
   assert.equal((await new Goals(f.deps).read(f.p, "a")).goal?.confirmed, 1);
 });
 test("G09: simultaneous clients and identical requests dispatch exactly once", async (t) => {
@@ -148,7 +108,7 @@ test("G09: simultaneous clients and identical requests dispatch exactly once", a
   assert.equal(f.sent.length, 1);
   await assert.rejects(f.goals.change(f.p, { ...request, requestId: "another" }));
 });
-test("G07/09: pending command cannot revive after restart, cancellation or user pause", async (t) => {
+test("G07/09: pending command cannot revive after restart or cancellation", async (t) => {
   const f = await fixture(t);
   f.n.busy = true;
   const g = await f.apply(start);
@@ -167,20 +127,6 @@ test("G09: a dispatcher timeout is reconciled after restart without repeating th
   assert.equal((await f.apply(start)).state, "pending");
   assert.equal((await new Goals(f.deps).read(f.p, "a")).goal?.state, "active");
   assert.equal(f.sent.length, 1);
-});
-test("G07: Claude pause leaves a missing native run paused and resumes explicitly under a fresh id", async (t) => {
-  const f = await fixture(t, "claude");
-  const g = await f.apply(start);
-  const id = f.n.id;
-  assert.equal((await f.apply({ kind: "pause" })).state, "paused");
-  assert.equal((await f.refresh()).state, "paused");
-  assert.equal(f.n.id, null);
-  assert.equal((await f.apply({ kind: "resume" })).id, g.id);
-  assert.notEqual(f.n.id, id);
-  assert.deepEqual(
-    f.sent.map((x) => x.kind),
-    ["create", "pause", "create"],
-  );
 });
 test("G13: agent cannot self-confirm, zero criteria rejected, provider completion requires evidence", async (t) => {
   const f = await fixture(t);
@@ -204,87 +150,9 @@ test("G13: agent cannot self-confirm, zero criteria rejected, provider completio
   assert.equal(f.n.state, "none");
   assert.equal((await f.goals.change(f.p, { agentId: "a", requestId: "new", revision: 0, action: start })).goal?.state, "active");
 });
-test("G14: PR evidence checks linked head and checkout, regresses on new code even after verification", async (t) => {
+test("G08/10: Off and conflicts cannot inject, stale tools cannot change or approve goals", async (t) => {
   const f = await fixture(t);
-  f.agent.labels["c4-target"] = "AB#7";
-  const g = await f.apply({ ...start, scope: { ...scope, criteria: [], checkPr: true } });
-  assert.equal(g.confirmed, 1);
-  assert.equal(g.total, 2);
-  await assert.rejects(
-    f.apply({ kind: "evidenceBatch", items: g.criteria.map((c) => ({ criterionId: c.id, note: "Manual claim" })) }),
-    /manually/,
-  );
-  await f.apply({ kind: "confirm", criterionId: g.criteria[0]!.id, note: "Lokaal gecontroleerd" });
-  f.n.state = "complete";
-  assert.equal((await f.refresh()).state, "verified");
-  f.facts.head = "b";
-  const next = await f.refresh();
-  assert.equal(next.state, "review");
-  assert.equal(next.confirmed, 0);
-  f.row.HeadSha = "b";
-  f.row.Checks = "failing";
-  assert.equal((await f.refresh()).criteria[1]!.status, "failed");
-  f.row.Checks = "passing";
-  f.facts.head = null;
-  assert.equal((await f.refresh()).confirmed, 0);
-});
-test("Repeated story criteria keep distinct evidence and stable IDs across refresh and reload", async (t) => {
-  const f = await fixture(t, "local");
-  f.agent.labels["c4-target"] = "AB#7";
-  f.facts.source.criteria = ["Eis", "Eis", " Extra "];
-  const goal = await f.apply({ ...start, scope: { ...scope, criteria: ["Extra"] } });
-  const ids = goal.criteria.map((c) => c.id);
-  assert.equal(goal.total, 3);
-  assert.equal(new Set(ids).size, 3);
-  const refreshed = await f.refresh();
-  assert.deepEqual(
-    refreshed.criteria.map((c) => c.id),
-    ids,
-  );
-  assert.equal(refreshed.revision, goal.revision);
-  const confirmed = await f.apply({ kind: "confirm", criterionId: ids[1]!, note: "Checked the second occurrence" });
-  assert.equal(confirmed.confirmed, 1);
-  const restored = (await new Goals(f.deps).read(f.p, "a")).goal!;
-  assert.deepEqual(restored.criteria, confirmed.criteria);
-  assert.equal(restored.criteria[0]!.status, "open");
-});
-test("G14: never accept a newer criterion than the one shown to the user", async (t) => {
-  const f = await fixture(t);
-  f.agent.labels["c4-target"] = "AB#7";
-  await f.apply(start);
-  f.facts.source = { revision: 2, criteria: ["Nieuwe eis"] };
-  const updated = await f.apply({ kind: "verify" });
-  assert.deepEqual(updated.incoming, ["Nieuwe eis"]);
-  f.facts.source = { revision: 3, criteria: ["Andere eis"] };
-  await assert.rejects(f.apply({ kind: "acceptSource" }));
-  assert.deepEqual((await f.refresh()).incoming, ["Andere eis"]);
-  const result = await f.apply({ kind: "acceptSource" });
-  assert.equal(result.criteria[0]?.text, "Andere eis");
-  assert.ok(!f.n.objective?.includes("Andere eis"));
-});
-test("G11/12: ambiguous id and mismatched metadata refuse a target, first owner stays on updates", async (t) => {
-  const f = await fixture(t, "local");
-  f.agent.labels["c4-target"] = "AB#7";
-  assert.equal(targetOf(f.agent.labels, { "c4.workItem": 8 }), null);
-  const first = await f.apply(start);
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  await f.goals.change(f.p, { agentId: "b", requestId: "other", revision: 0, action: start });
-  await f.apply({ kind: "step", step: "In progress", question: null });
-  assert.equal(f.goals.planOwner(7, "b", first.story), false);
-  assert.equal(f.goals.planOwner(7, "a", first.story), true);
-  const restored = new Goals(f.deps);
-  await restored.init();
-  assert.equal(restored.planOwner(7, "a", first.story), true);
-  f.snapshot.workItems.data!.Items.push({ ...f.snapshot.workItems.data!.Items[0]!, Organization: "other" });
-  assert.equal(f.deps.sources?.resolve(7), null);
-  assert.ok(first.story);
-  assert.equal(restored.planOwner(7, "a", { ...first.story, organization: "other" }), false);
-  assert.equal(restored.planOwner(7, "a", { ...first.story, project: "Other" }), false);
-  assert.equal((await f.refresh()).stale, true);
-});
-test("G08/10: monitor and conflicts cannot inject, stale tools cannot change or approve goals", async (t) => {
-  const f = await fixture(t);
-  for (const mode of ["monitor", "manual", "suggest", "off"] as const) assert.equal(agentAllowed(mode, "create"), false);
+  assert.equal(agentAllowed("off", "create"), false);
   assert.equal(eligible({}, { "c4.studioJob": "x" }), false);
   assert.equal(eligible({ "c4-action": "autofix" }, {}), false);
   assert.ok(eligible({ "c4-action": "start-dev", "c4-target": "AB#7" }, {}));
@@ -306,7 +174,7 @@ test("G08/10: monitor and conflicts cannot inject, stale tools cannot change or 
   await assert.rejects(module.goals.change(f.p, { agentId: "a", requestId: "stale", revision: 0, action: start }));
   module.stop();
 });
-test("G15: local-only works without ADO, secret values are rejected, changed native target is not cleared", async (t) => {
+test("G15: local-only works without a provider, secret values are rejected, changed native target is not cleared", async (t) => {
   const f = await fixture(t, "local");
   await assert.rejects(f.apply({ ...start, original: "password=never-save-this" }));
   const g = await f.apply(start);
@@ -342,49 +210,41 @@ test("G08: actual tool schemas, direct calls, session identity and reopening", a
     tools: [],
   } as unknown as PluginSessionOpenRequest;
   const ctx = { agent: { ...f.agent, id: "a" }, paseo: f.p, signal: new AbortController().signal } as unknown as AgentToolContext;
-  for (const mode of ["off", "monitor", "manual", "suggest", "always", "smart"] as const) {
+  for (const mode of ["off", "smart"] as const) {
     Object.assign(f.settings, { goalMode: mode });
     const result = await module.opening(request, true);
-    if (mode === "off" || mode === "monitor") {
+    if (mode === "off") {
       assert.equal(result, undefined);
       continue;
     }
     const tool = result!.tool;
     assert.doesNotThrow(() => z.toJSONSchema(tool.input));
     const schema = JSON.stringify(z.toJSONSchema(tool.input, { io: "input", target: "draft-7" }));
-    assert.doesNotMatch(schema, /objective|estimateMinutes|evidenceBatch|criterionId/);
+    assert.doesNotMatch(schema, /objective|evidenceBatch|criterionId/);
     assert.ok(schema.length < 450);
     // Paseo reconstructs its catalog with fromJSONSchema before the plugin validates the input.
     const wire = z.fromJSONSchema(JSON.parse(schema));
     const input = {
-      action: { kind: "step", step: "Build", question: null, updates: [{ id: "s", status: "doing", progress: 35 }] },
+      action: { kind: "step", step: "Build", question: null },
       id: "g",
       revision: 8,
       requestId: "req",
     };
     assert.deepEqual(tool.input.parse(wire.parse(input)), input);
-    assert.throws(() =>
-      tool.input.parse(wire.parse({ ...input, action: { ...input.action, updates: [{ id: "s", status: "doing", progress: 105 }] } })),
-    );
     const read = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
     assert.ok(!read.isError, read.text);
     const help = JSON.parse(read.text!).instructions;
-    assert.match(help, mode === "smart" || mode === "always" ? /kind:"create"/ : /kind:"propose"/);
-    assert.match(help, /C4 supplies/);
+    assert.match(help, /kind:"create"/);
     assert.doesNotMatch(help, /evidenceBatch/);
-    assert.match(tool.input.safeParse({ action: { kind: "propose", scope } }).error!.message, /Add original/);
-    assert.match(help, /original is the user's request/);
-    assert.ok(!tool.input.safeParse({ action: { kind: "revise", scope } }).success);
-    assert.ok(tool.input.safeParse({ action: { kind: "revise", scope, reason: "New requirement" } }).success);
+    assert.ok(!tool.input.safeParse({ action: { kind: "revise", scope, reason: "New requirement" } }).success);
     assert.ok(!tool.input.safeParse({ action: { kind: "answer", answer: "yes" } }).success);
     assert.ok(tool.input.safeParse({ action: { kind: "step", step: "Choose", question: "Format?", choices: ["PDF", "HTML"] } }).success);
-    assert.equal(tool.input.safeParse({ action: start }).success, mode === "smart" || mode === "always");
-    assert.ok(tool.input.safeParse({ action: { ...start, kind: "propose" } }).success);
-    for (const kind of ["delete", "resume", "confirm", "stop", "start", "mode", "acceptSource"]) {
+    assert.ok(tool.input.safeParse({ action: start }).success);
+    assert.ok(!tool.input.safeParse({ action: { ...start, kind: "propose" } }).success);
+    for (const kind of ["delete", "pause", "resume", "confirm", "stop", "start", "mode", "acceptSource"]) {
       assert.ok(!tool.input.safeParse({ action: { kind, criterionId: "fake", note: "yes", mode: "smart" } }).success);
     }
     assert.equal((await tool.execute({ action: start, revision: 0 }, { ...ctx, agent: { ...ctx.agent, id: "b" } })).isError, true);
-    if (mode === "suggest") assert.equal((await tool.execute({ action: start, revision: 0 }, ctx)).isError, true);
   }
   const active = (await module.opening(request, true))!.tool;
   const input = active.input.parse({ action: start });
@@ -405,28 +265,9 @@ test("G15: a single damaged record does not hide unrelated healthy goals", async
   assert.equal(res.goal?.id, g.id);
   assert.ok(res.message);
   assert.equal((await restored.read(f.p, "b")).writable, false);
-  assert.equal(restored.planOwner(7, "b", { id: 7, organization: "example-org", project: "Test" }), false);
 });
-test("An older story snapshot cannot authorize confirmation or replace current requirements", async (t) => {
+test("G14: a good read of the checkout cannot clear uncertainty about native completion", async (t) => {
   const f = await fixture(t);
-  f.agent.labels["c4-target"] = "AB#7";
-  f.facts.source = { revision: 2, criteria: ["Current"] };
-  const goal = await f.apply({ ...start, scope: { ...scope, criteria: [] } });
-  const confirm = { kind: "confirm", criterionId: goal.criteria[0]!.id, note: "Checked" } as const;
-  f.facts.source = { revision: 1, criteria: ["Earlier"] };
-  const stale = await f.apply({ kind: "verify" });
-  assert.equal(stale.stale, true);
-  assert.equal(stale.storyRevision, 2);
-  assert.deepEqual(stale.criteria, goal.criteria);
-  assert.equal((await f.refresh()).stale, true);
-  await assert.rejects(f.apply(confirm));
-  f.facts.source = { revision: 2, criteria: ["Current"] };
-  assert.equal((await f.apply({ kind: "verify" })).stale, false);
-  assert.equal((await f.apply(confirm)).confirmed, 1);
-});
-test("G14: a good Azure read cannot clear uncertainty about native completion", async (t) => {
-  const f = await fixture(t);
-  f.agent.labels["c4-target"] = "AB#7";
   const g = await f.apply(start);
   f.n.state = "unknown";
   assert.equal((await f.apply({ kind: "verify" })).stale, true);
@@ -455,7 +296,7 @@ test("G09: the successful turn starts the queued goal once, a cancelled turn doe
   }
 });
 
-test("Only a bound interactive story belongs to this integration, regardless of load order", async (t) => {
+test("A malformed work item label gets no tool, a work item chat does", async (t) => {
   const f = await fixture(t);
   const module = registerGoals({ addHook: () => {}, handle: () => {} } as unknown as PluginServerContext, f.deps);
   t.after(module.stop);
@@ -477,121 +318,17 @@ test("Only a bound interactive story belongs to this integration, regardless of 
   assert.equal(await module.opening({ ...story, tools: [{ ...opening!.tool, name: "paseo_goal" }] }, true), undefined);
   assert.equal(f.sent.length, 0);
 });
-test("An old tool cannot read evidence after a reopen, workspace switch or work item change", async (t) => {
+test("An old tool cannot read evidence after a reopen or a thread change", async (t) => {
   const f = await fixture(t, "local");
-  f.agent.labels["c4-target"] = "AB#7";
   await f.apply(start);
   const old = { nonce: f.goals.opened("a", false), mode: "smart" as const };
   assert.ok((await f.goals.read(f.p, "a", undefined, old)).goal);
   const next = { nonce: f.goals.opened("a", false), mode: "smart" as const };
   await assert.rejects(f.goals.read(f.p, "a", undefined, old));
-  f.agent.labels["c4-target"] = "AB#8";
-  await assert.rejects(f.goals.read(f.p, "a", undefined, next));
-  f.agent.labels["c4-target"] = "AB#7";
   f.n.threadId = "replacement";
   await assert.rejects(f.goals.read(f.p, "a", undefined, next));
   assert.equal((await f.goals.read(f.p, "a")).goal?.state, "conflict");
 });
-test("A reassigned story cannot mutate old evidence or dispatch queued native work", async (t) => {
-  const f = await fixture(t);
-  f.agent.labels["c4-target"] = "AB#7";
-  const via = { nonce: f.goals.opened("a", false), mode: "smart" as const };
-  const g = (await f.goals.change(f.p, { agentId: "a", revision: 0, requestId: "initial", action: start }, via)).goal!;
-  f.agent.labels["c4-target"] = "AB#8";
-  await assert.rejects(
-    f.goals.change(
-      f.p,
-      { agentId: "a", id: g.id, revision: g.revision, requestId: "write", action: { kind: "step", step: "changed", question: null } },
-      via,
-    ),
-  );
-  assert.equal(f.goals.summaries()[0]?.revision, g.revision);
-  await f.goals.afterTurn(f.p, "a", true).catch(() => {});
-  assert.equal(f.sent.length, 0);
-});
-
-test("Native completion triggers exactly one independent check. Restart and late source changes require fresh evidence", async (t) => {
-  const f = await fixture(t);
-  f.agent.labels["c4-target"] = "AB#7";
-  Object.assign(f.settings, { verification: "independent" });
-  let release!: () => void;
-  const wait = new Promise<void>((ok) => {
-    release = ok;
-  });
-  let launches = 0;
-  f.deps.inspect = async (_p, g) => {
-    launches++;
-    await wait;
-    return {
-      reviewer: "verifier",
-      report: { items: g.criteria.map((c) => ({ criterionId: c.id, result: "pass" as const, finding: "checked" })) },
-    };
-  };
-  const goal = await f.apply(start);
-  f.n.state = "complete";
-  await Promise.all([f.goals.afterTurn(f.p, "a", true), f.goals.afterTurn(f.p, "a", true)]);
-  const running = await f.refresh();
-  assert.equal(running.audit?.state, "running");
-  assert.equal(launches, 1);
-  f.facts.source = { revision: 2, criteria: ["different"] };
-  release();
-  for (let i = 0; i < 100 && (await f.refresh()).audit?.state === "running"; i++) await new Promise((r) => setTimeout(r, 10));
-  const result = await f.refresh();
-  assert.equal(result.audit?.state, "obsolete");
-  assert.equal(result.state, "review");
-  assert.equal(result.confirmed, 0);
-  assert.equal(result.id, goal.id);
-  assert.equal(f.sent.length, 1);
-  const restored = new Goals(f.deps);
-  await restored.afterTurn(f.p, "a", true);
-  assert.equal(launches, 1);
-});
-
-test("Plan and CI notifications skip unrelated goals, Git, provider and acceptance-criteria reads", async (t) => {
-  const f = await fixture(t, "local");
-  f.agent.labels["c4-target"] = "AB#7";
-  await f.apply(start);
-  const prepared: number[] = [];
-  f.deps.sources!.prepare = async (id) => {
-    prepared.push(id);
-    return true;
-  };
-  f.deps.sources!.plan = () => ({ agentId: "a", ticker: "Running unit tests", tickets: [] });
-  const read = t.mock.fn(f.deps.read!);
-  f.deps.read = read;
-  const checkout = t.mock.fn(f.deps.checkout!);
-  f.deps.checkout = checkout;
-  const story = t.mock.method(f.deps.sources!, "story");
-  await f.goals.updatePlans(23);
-  await f.goals.updateSources(f.p, false);
-  assert.deepEqual(prepared, []);
-  await f.goals.updatePlans(7);
-  assert.deepEqual(prepared, [7]);
-  assert.equal(f.goals.summaries()[0]?.step, "Running unit tests");
-  for (const probe of [read, checkout, story]) assert.equal(probe.mock.callCount(), 0);
-});
-
-test("Only the linked C4 plan contributes execution steps, including after completion", async (t) => {
-  const f = await fixture(t, "local");
-  f.agent.labels["c4-target"] = "AB#7";
-  await f.apply(start);
-  const tickets = [
-    { title: "Build", status: "done" },
-    { title: "Release", status: "doing" },
-  ];
-  f.deps.sources!.plan = () => ({ agentId: "other", tickets });
-  assert.equal(f.goals.summaries()[0]?.steps, undefined);
-  await assert.rejects(f.apply({ kind: "step", step: "Replace", question: null, plan: [{ title: "B", status: "done" }] }));
-  await assert.rejects(f.apply({ kind: "step", step: "Change", question: null, updates: [{ id: "b", status: "done" }] }), /c4_progress/);
-  f.deps.sources!.plan = () => ({ agentId: "a", tickets });
-  assert.deepEqual(f.goals.summaries()[0]?.steps, { total: 2, done: 1, blocked: 0, partial: 0 });
-  assert.equal((await f.refresh()).confirmed, 0);
-  const review = await f.apply({ kind: "finish" });
-  for (const c of review.criteria) await f.apply({ kind: "confirm", criterionId: c.id, note: "checked" });
-  f.deps.sources!.plan = () => null;
-  assert.equal((await f.refresh()).plan.length, 2);
-});
-
 test("Claude starts once on a late idle event and never reports a queued goal as running", async (t) => {
   const f = await fixture(t, "claude");
   const engine = registerGoals({ addHook() {}, handle() {} } as unknown as PluginServerContext, f.deps);
@@ -664,8 +401,6 @@ test("Claude starts once on a late idle event and never reports a queued goal as
   const read = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
   assert.equal(JSON.parse(read.text!).goal.nativeActive, true);
   assert.match(JSON.parse(read.text!).instructions, /evidenceBatch/);
-  assert.match(JSON.parse(read.text!).instructions, /c4_progress/);
-  assert.doesNotMatch(JSON.parse(read.text!).instructions, /estimateMinutes/);
   assert.equal(engine.goals.summaries()[0]?.native, true);
   assert.equal(engine.goals.summaries()[0]?.nativeStart, undefined);
 });
@@ -703,7 +438,7 @@ test("Claude never replays an unconfirmed start. A later matching observation co
   assert.equal(f.sent.length, 1);
 });
 
-test("Expired unsent Claude requests cannot launch later and recover as retryable proposals", async (t) => {
+test("Expired unsent Claude requests cannot launch later and recover as retryable drafts", async (t) => {
   const f = await fixture(t, "claude");
   f.n.busy = true;
   await f.apply(start);
@@ -718,34 +453,6 @@ test("Expired unsent Claude requests cannot launch later and recover as retryabl
   await f.goals.failStart("a", generation);
   assert.equal((await f.refresh()).state, "active");
   assert.equal(f.sent.length, 1);
-});
-
-test("linked C4 estimates and timeline use only changed tickets of the owner without provider reads", async (t) => {
-  const f = await fixture(t, "local");
-  f.agent.labels["c4-target"] = "AB#7";
-  await f.apply(start);
-  const ticket = { id: "T01", title: "Build", status: "doing", progress: 40, estimateMinutes: 90 };
-  let tickets: (typeof ticket)[] = [];
-  f.deps.sources!.plan = () => ({ agentId: "a", tickets });
-  f.deps.sources!.prepare = async () => {
-    tickets = [ticket];
-    return true;
-  };
-  const read = t.mock.fn(f.deps.read!);
-  f.deps.read = read;
-  await f.goals.updatePlans(7);
-  const summary = f.goals.summaries()[0]!;
-  assert.equal(summary.steps?.effort?.remaining, 54);
-  await f.goals.updatePlans(7);
-  assert.equal(f.goals.summaries()[0]?.revision, summary.revision);
-  assert.equal(read.mock.callCount(), 0);
-  const restored = (await new Goals(f.deps).read(f.p, "a")).goal!;
-  assert.equal(restored.timeline.length, 1);
-  assert.equal(restored.plan[0]?.progress, 40);
-  f.deps.sources!.plan = () => ({ agentId: "other", tickets });
-  assert.equal(f.goals.summaries()[0]?.steps, undefined);
-  assert.deepEqual(f.goals.currentPlan(summary.id), []);
-  assert.deepEqual((await f.goals.read(f.p, "a")).goal?.plan, []);
 });
 
 test("a completed native run keeps a pending decision visible until the user answers it", async (t) => {
@@ -827,16 +534,26 @@ test("The chat names only native draft actions that the panel can display", asyn
   const tool = opening!.tool;
   const ctx = { agent: { ...f.agent, id: "a" }, paseo: f.p, signal: new AbortController().signal } as unknown as AgentToolContext;
   f.n.state = "unknown";
-  const draft = await tool.execute(tool.input.parse({ action: { ...start, kind: "propose" } }), ctx);
+  await tool.execute(tool.input.parse({ action: start }), ctx);
+  await engine.goals.failStart("a", engine.goals.queuedStart("a")!);
+  const draft = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
   assert.match(JSON.parse(draft.text!).instructions, /Start when idle/);
   await engine.goals.afterTurn(f.p, "a", true);
   assert.equal(JSON.parse(draft.text!).goal.state, "draft");
   f.n.state = "none";
   const next = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
-  assert.match(JSON.parse(next.text!).instructions, /Start proposed goal/);
+  assert.match(JSON.parse(next.text!).instructions, /Retry native start/);
   assert.doesNotMatch(JSON.parse(next.text!).instructions, /Check native status/);
   assert.equal(f.sent.length, 0);
 });
+
+/** A draft whose start was refused for good, so no command was sent. */
+async function refused(f: Awaited<ReturnType<typeof fixture>>) {
+  Object.assign(f.n, { state: "unknown", retryable: false });
+  const draft = await f.apply(start);
+  delete f.n.retryable;
+  return draft;
+}
 
 async function idleFixture(t: TestContext, provider = "claude") {
   const f = await fixture(t, provider);
@@ -877,8 +594,12 @@ test("An idle panel start checks automatically without a turn hook, including a 
     if (++checks === 1) throw new NativeNotReady();
     return send(...args);
   };
+  const draft = await refused(f);
   f.n.state = "unknown";
-  const proposal = await f.change({ agentId: "a", requestId: "draft", revision: 0, action: { ...start, kind: "propose" } }, { paseo: f.p });
+  const proposal = await f.change(
+    { agentId: "a", requestId: "look", revision: draft.revision, id: draft.id, action: { kind: "verify" } },
+    { paseo: f.p },
+  );
   assert.equal(proposal.nativeCanQueue, true);
   assert.equal(f.engine.goals.queuedStart("a"), undefined);
   const waiting = f.active();
@@ -896,7 +617,8 @@ test("An idle panel start checks automatically without a turn hook, including a 
 test("An interactive resume recovers only recent, unchanged first starts refused before dispatch", async (t) => {
   for (const reason of ["old", "interrupted", "edited", "other thread", "recover"]) {
     const f = await idleFixture(t);
-    const draft = await f.apply({ ...start, kind: "propose" });
+    const draft = await refused(f);
+    f.n.state = "none";
     const path = join(f.deps.folder, "goals-v1", draft.id + ".json");
     const saved = JSON.parse(await readFile(path, "utf8"));
     saved.nativeStart = "failed";

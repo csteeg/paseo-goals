@@ -13,7 +13,6 @@ const marks = {
   review:
     '<path d="M5.5 12Q12 3.9 18.5 12Q12 20.1 5.5 12Z" stroke-width="2"/><circle cx="12" cy="12" r="1.9" fill="currentColor" stroke="none"/>',
   verified: '<path d="m6.8 12.1 3.4 3.5 7-7.3" stroke-width="2.8"/>',
-  stalled: '<path d="M12 6.5V12l3.8 2.4"/>',
   paused: '<path d="M9.6 8v8M14.4 8v8" stroke-width="2.8"/>',
   pending: '<path d="M7.5 12h.1M12 12h.1M16.5 12h.1" stroke-width="3"/>',
   stopped: '<rect x="8" y="8" width="8" height="8" rx="1.5" fill="currentColor" stroke="none"/>',
@@ -22,12 +21,11 @@ const marks = {
 type Mark = keyof typeof marks;
 type Colors = PluginSurfaceProps["theme"]["colors"];
 
-export function ringMark(goal: GoalSummary | undefined, stalled = false): Mark {
+export function ringMark(goal: GoalSummary | undefined): Mark {
   if (!goal) return "add";
   if (goal.stale || goal.state === "conflict") return "status";
-  const point = actionPoint(goal, stalled);
+  const point = actionPoint(goal);
   if (point) return point.kind;
-  if (goal.checking) return "pending";
   switch (goal.state) {
     case "pending":
     case "paused":
@@ -48,8 +46,6 @@ export function ringColor(mark: Mark, c: Colors) {
       return "#9274ec";
     case "verified":
       return c.statusSuccess;
-    case "stalled":
-      return c.statusWarning;
     case "status":
     case "stopped":
     case "paused":

@@ -14,10 +14,8 @@ const objective = (provider: string) =>
         constraints: "",
         criteria: ["The service answers"],
         requiresCode: false,
-        checkPr: false,
       },
       "Deploy it",
-      null,
       new Date(0).toISOString(),
     ),
   );

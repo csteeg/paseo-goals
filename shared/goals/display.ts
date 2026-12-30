@@ -1,7 +1,7 @@
 import type { GoalSummary } from "./model.ts";
 
 const labels: Record<GoalSummary["state"], string> = {
-  draft: "Proposed",
+  draft: "Draft",
   active: "Active",
   pending: "Change pending",
   paused: "Paused",
@@ -33,13 +33,6 @@ export function goalProgress(goal: GoalSummary) {
   const confirmed = Math.min(goal.total, Math.max(0, goal.confirmed));
   const reported = Math.min(goal.total - confirmed, Math.max(0, goal.reported ?? 0));
   return { confirmed, reported, total: goal.total };
-}
-
-// Only a finished last step can take an almost complete plan to 100%.
-export function stepPercent(steps: NonNullable<GoalSummary["steps"]>) {
-  const { done, partial, total } = steps.effort ?? steps;
-  if (total <= 0) return null;
-  return done >= total ? 100 : Math.min(99, Math.round(((done + partial) / total) * 100));
 }
 
 export function goalCountLabel(goal: GoalSummary) {

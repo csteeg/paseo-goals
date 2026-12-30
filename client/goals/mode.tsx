@@ -7,18 +7,10 @@ import type { GoalMode } from "../../shared/goals/model.ts";
 type Palette = PluginSurfaceProps["theme"]["colors"];
 const choices = [
   { value: "off", label: "Off", detail: "Disable Paseo Goals. Existing native goals can keep running." },
-  { value: "monitor", label: "Monitor", detail: "View existing goals only. The agent gets no goal instructions." },
-  { value: "manual", label: "Manual", detail: "Create goals yourself or ask for a draft. You decide when to start." },
-  { value: "suggest", label: "Suggest", detail: "The agent proposes goals for substantial tasks. You review and start them." },
   {
     value: "smart",
     label: "Smart",
-    detail: "The agent starts clear multi-step tasks, including implementing an agreed plan. If unsure, it proposes a goal.",
-  },
-  {
-    value: "always",
-    label: "Always",
-    detail: "The agent starts even short tasks with a clear outcome. Questions and brainstorming stay in chat.",
+    detail: "The agent starts clear multi-step tasks, including implementing an agreed plan. If unsure, it asks first.",
   },
 ] as const;
 

@@ -85,29 +85,17 @@ test("Codex reads the saved thread and confirms each command through a fresh obs
   let title = "";
   host.respond = async (text) => {
     const arg = text.slice("/goal ".length);
-    if (!["clear", "resume", "pause"].includes(arg)) title = arg;
-    put(arg === "clear" ? "clear" : arg === "pause" ? "paused" : "active", title);
+    if (arg !== "clear") title = arg;
+    put(arg === "clear" ? "clear" : "active", title);
   };
   assert.equal((await read()).state, "none");
   const started = await change({ kind: "create", objective: "Doel A" });
   assert.equal(started.id, "g1");
   assert.equal(started.seconds, 47);
-  assert.equal((await change({ kind: "revise", objective: "Doel B" })).objective, "Doel B");
-  assert.equal((await change({ kind: "pause" })).state, "paused");
-  // A new objective also makes a paused Codex goal active again.
-  assert.equal((await change({ kind: "revise", objective: "Doel C" })).state, "active");
-  assert.equal((await change({ kind: "pause" })).state, "paused");
-  assert.equal((await change({ kind: "resume" })).state, "active");
+  await assert.rejects(change({ kind: "create", objective: "Doel B" }));
+  put("paused", title);
   assert.equal((await change({ kind: "clear" })).state, "none");
-  assert.deepEqual(host.sent, [
-    "/goal Doel A",
-    "/goal Doel B",
-    "/goal pause",
-    "/goal Doel C",
-    "/goal pause",
-    "/goal resume",
-    "/goal clear",
-  ]);
+  assert.deepEqual(host.sent, ["/goal Doel A", "/goal clear"]);
 });
 
 test("unknown storage, unsupported status, config override and unavailable provider cannot claim an empty thread", async (t) => {
@@ -219,29 +207,11 @@ test("Claude ignores another session and sidechains, verifies the original start
   assert.equal(transcriptGoal(thread, [start, record(true, { unfinished: true })], true)?.state, "blocked");
   assert.equal(transcriptGoal(thread, [start, record(true, { sentinel: true })], true), null);
   assert.throws(() => transcriptGoal(thread, [record(true)], true));
-  // Claude had already ended the goal, so /goal reset only answers that there is none.
-  const command = (args: string, over = {}) =>
-    JSON.stringify({
-      type: "system",
-      subtype: "local_command",
-      sessionId: thread,
-      isSidechain: false,
-      content: "<local-command-stdout>No goal set</local-command-stdout>",
-      commandRun: { command: "goal", args },
-      ...over,
-    });
-  const ended = [start, record(true, { unfinished: true })];
-  assert.equal(transcriptGoal(thread, [...ended, command("reset")], true), null);
-  assert.equal(transcriptGoal(thread, [...ended, command("reset"), start], true)?.state, "active");
-  // Asking for the status is not a reset, and neither is quoted text or another session.
-  assert.equal(transcriptGoal(thread, [...ended, command("")], true)?.state, "blocked");
-  assert.equal(transcriptGoal(thread, [...ended, command("reset", { type: "user" })], true)?.state, "blocked");
-  assert.equal(transcriptGoal(thread, [...ended, command("reset", { sessionId: marker })], true)?.state, "blocked");
   assert.throws(() => transcriptGoal(thread, [], false));
   assert.throws(() => transcriptGoal(thread, [start, record(true, { condition: "Iets anders" })], true));
 });
 
-test("Claude clears a saved goal on pause and starts a fresh goal when explicitly resumed", async (t) => {
+test("Claude clears a saved goal and starts a fresh one under a new id", async (t) => {
   const { host, api, read } = await profile(t, "claude");
   const project = join(host.home, "projects", host.home.replace(/[^a-zA-Z0-9]/g, "-"));
   await mkdir(project, { recursive: true });
@@ -255,21 +225,15 @@ test("Claude clears a saved goal on pause and starts a fresh goal when explicitl
   host.respond = async () => {
     await writeFile(file, [start, cleared, ""].join("\n"));
   };
-  const paused = await changeNative(api, agentId, await read(), { kind: "pause" }, owner);
-  assert.equal(paused.state, "none");
+  const gone = await changeNative(api, agentId, await read(), { kind: "clear" }, owner);
+  assert.equal(gone.state, "none");
   host.respond = async () => {
     await writeFile(file, [start, cleared, record(false, { sentinel: true }, { uuid: thread }), ""].join("\n"));
   };
-  const resumed = await changeNative(api, agentId, paused, { kind: "create", objective: "Doel" }, owner);
-  assert.equal(resumed.state, "active");
-  assert.equal(resumed.id, thread);
-  await writeFile(file, [start, record(false, { failed: true }), ""].join("\n"));
-  const blocked = await read();
-  assert.equal(blocked.state, "blocked");
-  const retried = await changeNative(api, agentId, blocked, { kind: "resume" }, owner);
-  assert.equal(retried.state, "active");
-  assert.notEqual(retried.id, blocked.id);
-  assert.deepEqual(host.sent, ["/goal clear", "/goal Doel", "/goal Doel"]);
+  const restarted = await changeNative(api, agentId, gone, { kind: "create", objective: "Doel" }, owner);
+  assert.equal(restarted.state, "active");
+  assert.equal(restarted.id, thread);
+  assert.deepEqual(host.sent, ["/goal clear", "/goal Doel"]);
 });
 
 test("Idle listeners are bounded, event driven and released on cancellation or timeout", async () => {
@@ -306,15 +270,6 @@ test("Long Claude sessions distinguish absent, early, split and recently cleared
   assert.equal((await read()).state, "none");
   await writeFile(file, start + "\n" + padding + record(true) + "\n");
   assert.equal((await read()).state, "complete");
-  const reset = {
-    type: "system",
-    subtype: "local_command",
-    sessionId: thread,
-    content: "<local-command-stdout>No goal set</local-command-stdout>",
-    commandRun: { command: "goal", args: "reset" },
-  };
-  await appendFile(file, JSON.stringify(reset) + "\n" + padding);
-  assert.equal((await read()).state, "none");
   const trailing = JSON.stringify({ x: "a".repeat(512 * 1024 - 100) }) + "\n";
   await writeFile(file, padding + start + "\n" + trailing);
   assert.equal((await read()).id, marker);
@@ -418,10 +373,10 @@ test("Tool reads verify session identity without repeated provider I/O", async (
   t.after(() => goals.stop());
   const via = { nonce: goals.opened(agentId, false), mode: "smart" as const };
   const get = t.mock.method(api.config, "get");
-  const scope = { title: "Demo", objective: "Demo", criteria: ["Done"], constraints: "", requiresCode: false, checkPr: false };
-  await goals.change(api, { agentId, revision: 0, requestId: "draft", action: { kind: "propose", scope, original: "Demo" } }, via);
+  const scope = { title: "Demo", objective: "Demo", criteria: ["Done"], constraints: "", requiresCode: false };
+  await goals.change(api, { agentId, revision: 0, requestId: "draft", action: { kind: "create", scope, original: "Demo" } }, via);
   assert.equal(get.mock.callCount(), 1);
-  assert.equal((await goals.read(api, agentId, undefined, via)).goal?.state, "draft");
+  assert.equal((await goals.read(api, agentId, undefined, via)).goal?.state, "pending");
   assert.equal(get.mock.callCount(), 2);
   host.agent.runtimeInfo.sessionId = marker;
   await assert.rejects(goals.read(api, agentId, undefined, via));
@@ -434,7 +389,7 @@ test("A reconnect without a thread ID cannot permanently conflict a valid saved 
   host.respond = async (text) => put("active", text.slice(6));
   const goals = new Goals({ folder: host.home, settings: async () => ({ goalMode: "smart" }), owned: owner });
   t.after(() => goals.stop());
-  const scope = { title: "Demo", objective: "Demo", criteria: ["Done"], constraints: "", requiresCode: false, checkPr: false };
+  const scope = { title: "Demo", objective: "Demo", criteria: ["Done"], constraints: "", requiresCode: false };
   const saved = await goals.change(api, { agentId, revision: 0, requestId: "start", action: { kind: "create", scope, original: "Demo" } });
   assert.equal(saved.goal?.state, "active");
   host.agent.runtimeInfo.sessionId = "";

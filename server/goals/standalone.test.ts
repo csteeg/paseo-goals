@@ -11,7 +11,7 @@ import { GoalRepository } from "./repository.ts";
 import { registerGoals } from "./integration.ts";
 import type { Host, Preferences } from "./ports.ts";
 import { singleWriter } from "../system.ts";
-import { personalSession } from "../../shared/goals/routing.ts";
+import { eligible } from "../../shared/goals/routing.ts";
 import type { GoalAction, GoalDetail } from "../../shared/goals/model.ts";
 import type { NativeSnapshot } from "./provider.ts";
 import { preferences } from "../../shared/settings.ts";
@@ -24,7 +24,6 @@ const start = {
     objective: "Deliver a comparison",
     constraints: "No external writes",
     criteria: ["Cite sources"],
-    checkPr: false,
     requiresCode: false,
   },
 };
@@ -73,15 +72,13 @@ async function setup(t: TestContext) {
   return { host, goals, agent, apply, deps, prefs, native, folder, writerLock };
 }
 
-test("Local-only goals preserve evidence, user confirmation, pause and history on restart", async (t) => {
+test("Local-only goals preserve evidence, user confirmation and history on restart", async (t) => {
   const f = await setup(t);
   const g = await f.apply(start);
   assert.equal(g.native, false);
   const criterionId = g.criteria[0]!.id;
-  await f.apply({ kind: "pause" });
   const reloaded = new Goals(f.deps);
-  assert.equal((await reloaded.read(f.host, "test")).goal?.state, "paused");
-  await f.apply({ kind: "resume" });
+  assert.equal((await reloaded.read(f.host, "test")).goal?.state, "active");
   await f.apply({ kind: "evidence", criterionId, note: "Report prepared" });
   await f.apply({ kind: "confirm", criterionId, note: "Checked references" });
   assert.equal((await f.apply({ kind: "finish" })).state, "verified");
@@ -128,20 +125,15 @@ test("Session lookups retain history and request receipts across updates, reload
 
 test("Legacy switches are ignored while explicit host preferences survive upgrades", () => {
   const legacy = { c4: false, goalStandaloneDisabled: false };
-  assert.deepEqual(preferences.schema.parse(legacy), {
-    decisionMode: "independent",
-    goalMode: "smart",
-    verification: "basic",
-    autoRepair: false,
-    repairBudget: 2,
-  });
-  for (const goalMode of ["off", "monitor", "manual", "suggest", "smart", "always"]) {
-    const saved = { goalMode, verification: "strict", autoRepair: true, repairBudget: 3 };
-    assert.deepEqual(preferences.schema.parse({ ...legacy, ...saved }), { ...saved, decisionMode: "independent" });
+  assert.deepEqual(preferences.schema.parse(legacy), { decisionMode: "independent", goalMode: "smart" });
+  const modes = { off: "off", monitor: "off", manual: "smart", suggest: "smart", smart: "smart", always: "smart" };
+  for (const [saved, goalMode] of Object.entries(modes)) {
+    const old = { goalMode: saved, verification: "strict", autoRepair: true, repairBudget: 3, stallMinutes: 15 };
+    assert.deepEqual(preferences.schema.parse({ ...legacy, ...old }), { goalMode, decisionMode: "independent" });
   }
 });
 
-test("Hook excludes delegated sessions and imported history and respects monitor and defaults to Smart", async (t) => {
+test("Hook excludes delegated sessions and imported history and respects Off and defaults to Smart", async (t) => {
   const f = await setup(t);
   const engine = registerGoals({ addHook: () => {}, handle: () => {} } as unknown as PluginServerContext, f.deps);
   t.after(engine.stop);
@@ -153,7 +145,7 @@ test("Hook excludes delegated sessions and imported history and respects monitor
     reason: "resume",
     tools: [],
   } as unknown as PluginSessionOpenRequest;
-  f.prefs.goalMode = "monitor";
+  f.prefs.goalMode = "off";
   assert.equal(await engine.opening(q, true), undefined);
   Object.assign(f.prefs, preferences.schema.parse({}));
   assert.equal(f.prefs.goalMode, "smart");
@@ -171,8 +163,7 @@ test("Hook excludes delegated sessions and imported history and respects monitor
   ]) {
     assert.equal(await engine.opening({ ...q, ...change } as PluginSessionOpenRequest, true), undefined);
   }
-  assert.equal(personalSession({ "c4-target": "work" }, {}), false);
-  assert.equal(personalSession({}, { "c4.workItem": 42 }), false);
+  assert.equal(eligible({ "c4-target": "work" }, {}), false);
   f.agent.metadata["goals.managed"] = true;
   await assert.rejects(f.apply(start));
   assert.deepEqual(f.goals.summaries(), []);
@@ -200,7 +191,7 @@ test("Tool enforces scope, session, mode, evidence authority and duplicate reque
       via,
     ),
   );
-  f.prefs.goalMode = "monitor";
+  f.prefs.goalMode = "off";
   await assert.rejects(f.goals.change(f.host, request, via));
   f.prefs.goalMode = "smart";
   f.agent.labels["goals-managed"] = "true";
@@ -269,188 +260,6 @@ test("An old tool cannot read the scoped Goal or replay its receipt in a replace
   f.native.threadId = "replacement";
   await assert.rejects(f.goals.read(f.host, "test", undefined, via));
   await assert.rejects(f.goals.change(f.host, request, via));
-});
-
-async function waitForCheck(f: Awaited<ReturnType<typeof setup>>) {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const goal = (await f.goals.read(f.host, "test")).goal!;
-    if (goal.audit?.state !== "running") return goal;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw Error("Verification never settled");
-}
-const codeStart = { ...start, scope: { ...start.scope, requiresCode: true } };
-test("Independent uses a fresh read-only Codex agent once, keeps its verdict and cleans up", async (t) => {
-  const f = await setup(t);
-  f.prefs.verification = "independent";
-  f.deps.checkout = async () => "sha";
-  const g = await f.apply(codeStart);
-  let launches = 0,
-    archived = 0;
-  Object.assign(f.host, { providers: { listModels: async () => ({ models: [{ id: "test" }] }) } });
-  Object.assign(f.host.agents, {
-    create: async (opts: any) => {
-      launches++;
-      assert.equal(opts.parent, undefined);
-      assert.equal(opts.background, true);
-      assert.equal(opts.config.options.sandbox_mode, "read-only");
-      return {
-        id: "reviewer",
-        refresh: async () => ({ agent: { provider: "codex", background: true, metadata: opts.metadata, options: opts.config.options } }),
-        run: async (text: string) => {
-          const input = JSON.parse(text).data;
-          assert.equal(input.commit, "sha");
-          assert.equal(input.request, start.original);
-          assert.equal(input.history, undefined);
-          return {
-            status: "idle",
-            lastMessage: JSON.stringify({ items: [{ criterionId: g.criteria[0]!.id, result: "pass", finding: "Checked file" }] }),
-          };
-        },
-        archive: async () => archived++,
-      };
-    },
-  });
-  await f.apply({ kind: "finish" });
-  await Promise.all([f.goals.afterTurn(f.host, "test", true), f.goals.afterTurn(f.host, "test", true)]);
-  const done = await waitForCheck(f);
-  assert.equal(launches, 1);
-  assert.equal(archived, 1);
-  assert.equal(done.state, "verified");
-  assert.equal((await new Goals(f.deps).read(f.host, "test")).goal?.audit?.reviewer, "reviewer");
-  f.deps.checkout = async () => "next";
-  const next = (await f.goals.read(f.host, "test")).goal!;
-  assert.equal(next.state, "review");
-  assert.equal(next.confirmed, 0);
-  assert.equal(next.audit?.state, "obsolete");
-});
-test("Strict cannot be satisfied by the worker, even with prior user confirmations", async (t) => {
-  const f = await setup(t);
-  f.prefs.verification = "strict";
-  const g = await f.apply(start);
-  const criterionId = g.criteria[0]!.id;
-  await f.apply({ kind: "confirm", criterionId, note: "Manual" });
-  f.deps.inspect = async () => ({ reviewer: "b", report: { items: [{ criterionId, result: "pass", finding: "source checked" }] } });
-  await f.apply({ kind: "finish" });
-  const reviewed = await waitForCheck(f);
-  assert.equal(reviewed.state, "review");
-  const request = {
-    agentId: "test",
-    id: g.id,
-    requestId: "approve",
-    revision: reviewed.revision,
-    action: { kind: "approveVerification" as const },
-  };
-  const via = { nonce: f.goals.opened("test", false), mode: "smart" as const };
-  await assert.rejects(f.goals.change(f.host, request, via));
-  assert.equal((await f.goals.change(f.host, request)).goal?.state, "verified");
-});
-test("Reject a late result on another commit, incomplete checks, self-verification and provider errors", async (t) => {
-  for (const kind of ["late", "missing", "self", "timeout", "duplicate", "extra", "unknown"]) {
-    const f = await setup(t);
-    f.prefs.verification = "independent";
-    let head = "one";
-    f.deps.checkout = async () => head;
-    const g = await f.apply(codeStart);
-    let count = 0;
-    f.deps.inspect = async () => {
-      count++;
-      if (kind === "timeout") throw Error("private diagnostic");
-      if (kind === "late") head = "two";
-      const item = {
-        criterionId: g.criteria[0]!.id,
-        result: kind === "unknown" ? ("unknown" as const) : ("pass" as const),
-        finding: "test",
-      };
-      return {
-        reviewer: kind === "self" ? "test" : "other",
-        report: {
-          items:
-            kind === "missing"
-              ? []
-              : kind === "duplicate"
-                ? [item, item]
-                : kind === "extra"
-                  ? [item, { ...item, criterionId: "zz" }]
-                  : [item],
-        },
-      };
-    };
-    await f.apply({ kind: "finish" });
-    const result = await waitForCheck(f);
-    assert.equal(result.state, "review", kind);
-    assert.equal(result.confirmed, 0);
-    assert.ok(!JSON.stringify(result).includes("private diagnostic"));
-    assert.equal(count, 1);
-  }
-});
-test("Opt-in repair goes only to the original idle chat, once per failure and within budget", async (t) => {
-  for (const budget of [0, 2]) {
-    const f = await setup(t);
-    Object.assign(f.prefs, { verification: "independent", autoRepair: true, repairBudget: budget });
-    f.deps.checkout = async () => "one";
-    const g = await f.apply(codeStart);
-    const sent: string[] = [];
-    const original = f.host.agents.ref("test");
-    Object.assign(f.host.agents, {
-      ref: (id: string) => {
-        assert.equal(id, "test");
-        return { ...original, queue: { list: async () => ({ items: [] }) }, send: async (text: string) => sent.push(text) };
-      },
-    });
-    f.deps.inspect = async () => ({
-      reviewer: "other",
-      report: { items: [{ criterionId: g.criteria[0]!.id, result: "fail", finding: "untrusted finding" }] },
-    });
-    await f.apply({ kind: "finish" });
-    const first = await waitForCheck(f);
-    await f.goals.change(f.host, {
-      agentId: "test",
-      id: first.id,
-      revision: first.revision,
-      requestId: "again",
-      action: { kind: "verify" },
-    });
-    const second = await waitForCheck(f);
-    assert.equal(sent.length, budget ? 1 : 0);
-    assert.equal(second.repairs, sent.length);
-    assert.equal(second.state, "review");
-    assert.ok(!sent.join("").includes("untrusted"));
-  }
-});
-test("Off records completion without claiming verification", async (t) => {
-  const f = await setup(t);
-  f.prefs.verification = "off";
-  await f.apply(start);
-  const result = await f.apply({ kind: "finish" });
-  assert.equal(result.state, "completed");
-  assert.equal(result.confirmed, 0);
-  assert.equal(result.audit, null);
-});
-
-test("Stop cancels verification and late success cannot restart or finish a Goal", async (t) => {
-  const f = await setup(t);
-  f.prefs.verification = "independent";
-  const g = await f.apply(start);
-  let aborted = false;
-  f.deps.inspect = async (_p, _g, _cwd, signal) => {
-    await new Promise<void>((resolve) =>
-      signal.addEventListener(
-        "abort",
-        () => {
-          aborted = true;
-          resolve();
-        },
-        { once: true },
-      ),
-    );
-    return { reviewer: "other", report: { items: [{ criterionId: g.criteria[0]!.id, result: "pass", finding: "late" }] } };
-  };
-  await f.apply({ kind: "finish" });
-  await new Promise((r) => setImmediate(r));
-  await f.apply({ kind: "stop" });
-  assert.equal(aborted, true);
-  assert.equal((await f.goals.read(f.host, "test")).goal?.state, "stopped");
 });
 
 test("The board and composers share snapshots and receive changes without scanning provider sessions", async (t) => {
@@ -564,7 +373,7 @@ test("Changed, foreign and read-only questions cannot be answered. Uncertain del
   await assert.rejects(f.goals.change(f.host, { ...req, revision: old.revision }));
   await assert.rejects(f.goals.change(f.host, req));
   held = false;
-  f.prefs.goalMode = "monitor";
+  f.prefs.goalMode = "off";
   await assert.rejects(f.goals.change(f.host, req));
   f.prefs.goalMode = "smart";
   f.native.threadId = "replacement";
@@ -581,38 +390,7 @@ test("Changed, foreign and read-only questions cannot be answered. Uncertain del
   assert.ok(!sent[0]!.startsWith("/"));
 });
 
-test("Per-step progress is distinct from evidence, survives reload and ignores repeated updates", async (t) => {
-  const f = await setup(t);
-  await f.apply(start);
-  const action: GoalAction = {
-    kind: "step",
-    step: "Build",
-    question: null,
-    plan: [
-      { title: "Plan", status: "done" },
-      { title: "Build", status: "doing", progress: 40 },
-      { title: "Check", status: "todo" },
-    ],
-  };
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
-  const g = await f.apply(action);
-  t.mock.timers.tick(1000);
-  const repeat = await f.apply(action);
-  assert.equal(repeat.progressAt, g.progressAt);
-  assert.notEqual(repeat.updatedAt, g.updatedAt);
-  const next = await f.apply({ ...action, plan: [{ title: "Build", status: "blocked", progress: 70 }] });
-  assert.notEqual(next.progressAt, g.progressAt);
-  assert.equal(next.confirmed, 0);
-  const fresh = new Goals(f.deps);
-  await fresh.init();
-  assert.deepEqual(fresh.summaries()[0]?.steps, { done: 0, total: 1, blocked: 1, partial: 0.7 });
-  assert.equal(fresh.summaries()[0]?.reported, 0);
-  assert.equal(fresh.summaries()[0]?.progressAt, next.progressAt);
-  await assert.rejects(f.apply({ ...action, plan: [{ title: "Build", status: "doing", progress: 100 }] }));
-  await assert.rejects(f.apply({ ...action, choices: ["No question"] }));
-});
-
-test("A completion card retains relative file names and verification without leaking into board summaries", async (t) => {
+test("A completion card retains relative file names without leaking into board summaries", async (t) => {
   const f = await setup(t);
   const g = await f.apply(start);
   const step = { kind: "step" as const, step: "Delivered", question: null };
@@ -631,7 +409,6 @@ test("A completion card retains relative file names and verification without lea
   const restored = new Goals(f.deps);
   await restored.init();
   const result = restored.result(g.id);
-  assert.equal(result?.verification, "basic");
   assert.deepEqual(result?.report?.files, ["report.txt"]);
   assert.ok(!JSON.stringify(result).includes("private contents"));
   assert.ok(!JSON.stringify(restored.summaries()).includes("report.txt"));
@@ -639,9 +416,8 @@ test("A completion card retains relative file names and verification without lea
 
 test("Scoped subscriptions skip unrelated changes and deliver the latest result without fetching the provider", async (t) => {
   const f = await setup(t);
-  f.prefs.verification = "off";
   const stop = new AbortController();
-  const rows: { goals: { state: string }[]; result?: { verification: string } }[] = [];
+  const rows: { goals: { state: string }[]; result?: { report: unknown } }[] = [];
   let subscribe: (input: { agentId: string }, ctx: object) => void = () => assert.fail();
   const engine = registerGoals(
     {
@@ -670,6 +446,14 @@ test("Scoped subscriptions skip unrelated changes and deliver the latest result 
     requestId: "finish",
     id: created.goal!.id,
     revision: created.goal!.revision,
+    action: { kind: "confirm", criterionId: created.goal!.criteria[0]!.id, note: "Checked" },
+  });
+  await tick();
+  await engine.goals.change(f.host, {
+    agentId: "test",
+    requestId: "close",
+    id: created.goal!.id,
+    revision: created.goal!.revision + 1,
     action: { kind: "finish" },
   });
   await tick();
@@ -681,9 +465,9 @@ test("Scoped subscriptions skip unrelated changes and deliver the latest result 
   assert.equal(other, 1);
   assert.deepEqual(
     rows.map((row) => row.goals[0]?.state),
-    [undefined, "active", "completed"],
+    [undefined, "active", "active", "verified"],
   );
-  assert.equal(rows[2]?.result?.verification, "off");
+  assert.equal(rows[3]?.result?.report, null);
 });
 
 test("questions survive independent milestones and a restart without creating an answer", async (t) => {
@@ -704,7 +488,6 @@ test("questions survive independent milestones and a restart without creating an
     kind: "step" as const,
     step: "Check references",
     question: null,
-    plan: [{ title: "Check", status: "doing" as const, estimateMinutes: 12, progress: 25 }],
   };
   await f.apply(next);
   const read = (await new Goals(f.deps).read(f.host, "test")).goal!;
@@ -712,9 +495,8 @@ test("questions survive independent milestones and a restart without creating an
   assert.deepEqual(read.choices, ask.choices);
   assert.equal(read.recommendation, "PDF");
   assert.equal(read.response, null);
-  assert.equal(read.plan[0]?.progress, 25);
   f.prefs.decisionMode = "wait";
-  await assert.rejects(f.apply({ ...next, step: "Next" }), /Wait for/);
+  await assert.rejects(f.apply({ ...next, step: "Next", report: { summary: "Done", files: [] } }), /Wait for/);
   const resolved = await f.apply({ ...next, resolved: true });
   assert.equal(resolved.question, null);
   assert.equal(resolved.recommendation, undefined);
@@ -764,7 +546,7 @@ test("The published schema types the goal version and a client that sends it as 
   assert.ok(!reply.isError, reply.text);
   assert.equal(JSON.parse(reply.text!).goal.revision, revision + 1);
   const stale = await tool.execute(parse({ id, revision: String(revision), action }), ctx);
-  assert.equal(stale.text, "The goal changed. Read it again before continuing.");
+  assert.equal(stale.text, "The goal changed. Reopen it.");
   for (const bad of ["", " ", "-1", "1.5", "1e3", "0x6", "six", "9".repeat(20), -1, 1.5, null, true]) {
     assert.throws(() => parse({ id, revision: bad, action }), `revision ${JSON.stringify(bad)}`);
     assert.equal(tool.input.safeParse({ id, revision: bad, action }).success, false);
@@ -780,7 +562,7 @@ test("Smart loads guidance on demand without changing goals or prompting on ever
   const { send, tool, prompt, engine, f } = await interactiveTool(t);
   assert.match(prompt, /testable multi-step work/);
   assert.match(tool.description, /action\.kind=read/);
-  assert.doesNotMatch(prompt, /evidenceBatch|estimateMinutes|criteria|requiresCode/);
+  assert.doesNotMatch(prompt, /evidenceBatch|criteria|requiresCode/);
   assert.ok(prompt.length < 175);
   assert.match(prompt, /Superpowers/);
   assert.equal(engine.goals.summaries().length, 0);
@@ -791,7 +573,6 @@ test("Smart loads guidance on demand without changing goals or prompting on ever
   assert.doesNotMatch(empty.instructions, /c4_progress|C4|evidenceBatch/);
   const active = await send(start);
   assert.match(active.instructions, /evidenceBatch/);
-  assert.match(active.instructions, /estimateMinutes/);
   assert.doesNotMatch(active.instructions, /c4_progress/);
   const step = await send({ kind: "step", step: "Collecting sources", question: null });
   assert.equal(step.instructions, undefined);
@@ -802,16 +583,12 @@ test("Smart loads guidance on demand without changing goals or prompting on ever
   const recover = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
   assert.match(JSON.parse(recover.text!).instructions, /evidenceBatch/);
   assert.equal(JSON.parse(recover.text!).goal.revision, step.goal.revision);
-  await send({ kind: "pause" });
-  const paused = await send({ kind: "read" });
-  assert.match(paused.instructions, /resume/);
-  assert.match(paused.instructions, /kind=revise/);
-  const proposal = await send({ kind: "revise", reason: "Another goal", scope: { ...start.scope, objective: "Compare three options" } });
-  assert.match(proposal.instructions, /goal ring[^.]*accept or decline/);
+  assert.equal(tool.input.safeParse({ action: { kind: "pause" } }).success, false);
+  const current = await send({ kind: "read" });
   const stopped = await engine.goals.change(f.host, {
     agentId: "test",
-    id: proposal.goal.id,
-    revision: proposal.goal.revision,
+    id: current.goal.id,
+    revision: current.goal.revision,
     requestId: randomUUID(),
     action: { kind: "stop" },
   });
@@ -827,11 +604,10 @@ test("compact writes retain the latest revision and a full read restores details
   const created = (await send({ ...start, scope: { ...start.scope, criteria: ["Compare both", "Cite sources"] } })).goal;
   assert.equal(created.scope, undefined);
   assert.equal(created.criteria.length, 2);
-  const plan = [{ id: "s", title: "Sources", status: "doing", estimateMinutes: 10 }];
   const step = { kind: "step", step: "Collecting sources", question: null };
-  await send({ ...step, plan });
+  await send(step);
   const report = { summary: "Comparison ready", files: [] };
-  const changed = (await send({ ...step, updates: [{ id: "s", status: "done" }], report })).goal;
+  const changed = (await send({ ...step, report })).goal;
   assert.equal(changed.id, created.id);
   assert.equal(changed.revision, created.revision + 2);
   const items = created.criteria.map(({ id }: { id: string }) => ({ criterionId: id, note: "Sources checked" }));
@@ -839,25 +615,21 @@ test("compact writes retain the latest revision and a full read restores details
   for (const action of [
     { ...batch, items: [] },
     { ...batch, items: [{ ...items[0], kind: "confirm" }] },
-    { ...step, updates: [] },
-    { ...step, updates: [{ status: "done" }] },
   ]) {
     assert.equal(tool.input.safeParse({ action }).success, false);
   }
   const saved = (await send(batch)).goal;
   assert.equal(saved.revision, changed.revision + 1);
   for (const result of [changed, saved]) {
-    for (const key of ["scope", "criteria", "plan", "step", "report"]) assert.equal(result[key], undefined);
+    for (const key of ["scope", "criteria", "step", "report"]) assert.equal(result[key], undefined);
     assert.equal(result.nativeActive, false);
     assert.equal(result.state, "active");
   }
   const summary = engine.goals.summaries()[0]!;
-  assert.equal(summary.steps?.done, 1);
   assert.equal(summary.reported, 2);
   assert.equal(summary.confirmed, 0);
   const full = (await send({ kind: "read" })).goal;
   assert.deepEqual(full.scope, { ...start.scope, criteria: ["Compare both", "Cite sources"] });
-  assert.deepEqual(full.plan, [{ ...plan[0], status: "done" }]);
   assert.deepEqual(full.report, report);
   assert.equal(full.criteria[1].note, items[1].note);
   assert.equal(full.criteria[0].status, "reported");
@@ -906,42 +678,6 @@ test("evidence batches are atomic, retryable and cannot override a review", asyn
   assert.deepEqual((await new Goals(f.deps).read(f.host, "test")).goal?.criteria, reviewed.criteria);
 });
 
-test("step updates preserve order, estimates, history and pending decisions", async (t) => {
-  const f = await setup(t);
-  await f.apply(start);
-  const step = { kind: "step" as const, step: "Checking", question: null };
-  const plan = [
-    { id: "a", title: "A", status: "doing" as const, estimateMinutes: 30, progress: 40 },
-    { id: "b", title: "B", status: "todo" as const, estimateMinutes: 10 },
-  ];
-  const initial = await f.apply({ ...step, plan, question: "Which format?" });
-  const patch = { id: "a", status: "blocked" as const };
-  const action = { ...step, updates: [patch] };
-  await assert.rejects(f.apply({ ...action, plan }), /either/);
-  await assert.rejects(f.apply({ ...step, updates: [patch, patch] }), /only once/);
-  await assert.rejects(f.apply({ ...step, updates: [patch, { ...patch, id: "missing" }] }), /Unknown/);
-  await assert.rejects(f.apply({ ...step, updates: [{ ...patch, progress: 100 }] }), /completed/);
-  f.prefs.decisionMode = "wait";
-  await assert.rejects(f.apply(action), /Wait for/);
-  f.prefs.decisionMode = "independent";
-  const updated = await f.apply(action);
-  assert.equal(updated.revision, initial.revision + 1);
-  assert.deepEqual(updated.plan, [{ ...plan[0], status: "blocked" }, plan[1]]);
-  assert.equal(updated.question, initial.question);
-  assert.equal(updated.timeline.length, initial.timeline.length + 1);
-  assert.deepEqual((await f.apply(action)).timeline, updated.timeline);
-  const done = await f.apply({
-    ...step,
-    updates: [
-      { id: "a", status: "done" },
-      { id: "b", status: "doing", progress: 50 },
-    ],
-  });
-  assert.equal(done.plan[0]?.progress, undefined);
-  assert.equal(done.plan[1]?.progress, 50);
-  assert.equal(done.timeline.length, updated.timeline.length + 2);
-});
-
 test("the agent gets current waiting instructions and only a reversible recommendation may be used", async (t) => {
   const { f, engine, send } = await interactiveTool(t);
   await send(start);
@@ -955,29 +691,6 @@ test("the agent gets current waiting instructions and only a reversible recommen
   f.prefs.decisionMode = "wait";
   assert.match((await send({ kind: "read" })).whileWaiting, /Wait for/);
   assert.equal(engine.goals.summaries()[0]?.question, ask.question);
-});
-
-test("plan timeline records actual changes, follows stable IDs, caps size and survives restart", async (t) => {
-  const f = await setup(t);
-  await f.apply(start);
-  const build = { id: "build", title: "Build", status: "doing" as const, estimateMinutes: 90, progress: 25 };
-  const test = { id: "tests", title: "Check", status: "todo" as const, estimateMinutes: 10 };
-  const update = { kind: "step" as const, step: "Build", question: null, plan: [build, test] };
-  await assert.rejects(f.apply({ ...update, plan: [test, test] }));
-  const initial = await f.apply(update);
-  assert.equal(initial.timeline.length, 2);
-  assert.deepEqual((await f.apply({ ...update, plan: [test, build] })).timeline, initial.timeline);
-  const changed = await f.apply({ ...update, plan: [{ ...build, title: "Compile", progress: 50 }] });
-  assert.equal(changed.timeline.length, 4);
-  assert.equal(changed.timeline[2]?.key, initial.timeline[0]?.key);
-  assert.equal(changed.timeline.at(-1)?.removed, true);
-  const restored = (await new Goals(f.deps).read(f.host, "test")).goal!;
-  assert.deepEqual(restored.timeline, changed.timeline);
-  for (let n = 0; n < 5; n++) {
-    const plan = Array.from({ length: 30 }, (_, i) => ({ ...build, id: "s" + i, progress: n }));
-    const saved = await f.apply({ ...update, plan });
-    if (n === 4) assert.equal(saved.timeline.length, 120);
-  }
 });
 
 test("file links only resolve reported files in the original workspace and recheck paths after reporting", async (t) => {
@@ -1003,84 +716,4 @@ test("file links only resolve reported files in the original workspace and reche
     await symlink("private.md", path);
     await assert.rejects(file());
   }
-});
-
-test("Suggest with AI uses one turn in this chat and even a create becomes an editable draft", async (t) => {
-  const { f, engine, send, tool } = await interactiveTool(t);
-  const sent: string[] = [];
-  Object.assign(f.host.agents, {
-    ref: () => ({
-      refresh: async () => ({ agent: f.agent }),
-      queue: { list: async () => ({ held: false, items: [] }) },
-      send: async (text: string, options: { activeTurnBehavior: string }) => {
-        assert.equal(options.activeTurnBehavior, "queue");
-        sent.push(text);
-      },
-    }),
-  });
-  const request = { agentId: "test", requestId: "suggestion1", revision: 0, action: { kind: "suggest" as const } };
-  assert.equal(tool.input.safeParse(request).success, false);
-  await Promise.all([engine.goals.change(f.host, request), engine.goals.change(f.host, request)]);
-  assert.equal(engine.goals.suggestion("test"), "waiting");
-  await assert.rejects(engine.goals.change(f.host, { ...request, requestId: "second" }), /turn/);
-  assert.equal(sent.length, 1);
-  assert.match(sent[0]!, /action.kind=propose/);
-  assert.match(sent[0]!, /agreed plan/);
-  assert.match((await send({ kind: "read" })).instructions, /kind:"propose"/);
-  const draft = await send(start);
-  assert.equal(draft.goal.state, "draft");
-  assert.equal(draft.goal.nativeActive, false);
-  assert.match(draft.instructions, /Start proposed goal/);
-  assert.equal(engine.goals.queuedStart("test"), undefined);
-  engine.ended(f.host, "test", true);
-  assert.equal(engine.goals.suggestion("test"), undefined);
-  await assert.rejects(engine.goals.change(f.host, { ...request, requestId: "third" }), /existing goal/);
-  const active = await engine.goals.change(f.host, {
-    ...request,
-    id: draft.goal.id,
-    revision: draft.goal.revision,
-    requestId: "explicit",
-    action: { kind: "start" },
-  });
-  assert.equal(active.goal?.state, "active");
-  assert.equal(sent.length, 1);
-});
-
-test("AI suggestions respect session mode, ownership, idle state and ambiguous delivery", async (t) => {
-  const { f, engine } = await interactiveTool(t);
-  const request = { agentId: "test", requestId: "req", revision: 0, action: { kind: "suggest" as const } };
-  const ask = () => engine.goals.change(f.host, request);
-  let held = true,
-    attempts = 0;
-  Object.assign(f.host.agents, {
-    ref: () => ({
-      refresh: async () => ({ agent: f.agent }),
-      queue: { list: async () => ({ held, items: [] }) },
-      send: async () => {
-        attempts++;
-        throw Error("private provider failure");
-      },
-    }),
-  });
-  f.prefs.goalMode = "monitor";
-  await assert.rejects(ask(), /mode/);
-  f.prefs.goalMode = "suggest";
-  await assert.rejects(ask(), /Reopen/);
-  f.prefs.goalMode = "smart";
-  f.native.busy = true;
-  await assert.rejects(ask(), /turn/);
-  f.native.busy = false;
-  await assert.rejects(ask(), /queue/);
-  held = false;
-  assert.equal(attempts, 0);
-  await ask();
-  await ask();
-  assert.equal(attempts, 1);
-  assert.equal(engine.goals.suggestion("test"), "uncertain");
-  engine.ended(f.host, "test", false);
-  assert.equal(engine.goals.suggestion("test"), "empty");
-  engine.close("test");
-  assert.equal(engine.goals.suggestion("test"), undefined);
-  await assert.rejects(ask());
-  assert.equal(attempts, 1);
 });

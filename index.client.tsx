@@ -17,7 +17,6 @@ import { useGoals } from "./client/goals/use-goals.ts";
 import { GoalPanel } from "./client/goals/detail.tsx";
 import { ringColor, ringMark, ringSvg } from "./client/goals/ring.ts";
 import { boardActions, sessionPercent, shown } from "./client/goals/view.ts";
-import { StepProgress, useStalled } from "./client/goals/activity.tsx";
 import { GoalProgress } from "./client/goals/progress.tsx";
 import { goalStateLabel, goalActionLabel, goalQuestion } from "./shared/goals/display.ts";
 
@@ -133,9 +132,8 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
   const goals = useGoals(host.id);
   const [selected, select] = useState<string | null>(null);
   const [filter, setFilter] = useState<"open" | "attention" | "all">("open");
-  const stalled = useStalled(goals, settings.status === "ready" ? settings.values.stallMinutes : 0);
   const current = goals.find((g) => g.id === selected);
-  const actions = boardActions(goals, stalled);
+  const actions = boardActions(goals);
   const pr = usePrData();
   const tracked = settings.status === "ready" && settings.values.goalMode !== "monitor" && !pr?.problem;
   const blockedPrs = tracked ? (pr?.goals.filter((g) => g.template === "readiness" && g.state === "blocked").length ?? 0) : 0;
@@ -231,7 +229,7 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
           )}
           {items.map((g) => {
             const point = actions.get(g.id);
-            const mark = ringMark(g, stalled.has(g.id));
+            const mark = ringMark(g);
             return (
               <Pressable
                 key={g.id}
@@ -247,15 +245,9 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
                   <Icon size={26} color={ringColor(mark, c)} icon={{ svg: ringSvg(mark, sessionPercent(g)) }} />
                   <Text style={{ color: c.foreground, fontSize: 17, fontWeight: "600", flex: 1 }}>{g.title}</Text>
                 </View>
-                {point && point.label !== goalStateLabel(g) && !["stalled", "status"].includes(point.kind) && (
+                {point && point.label !== goalStateLabel(g) && point.kind !== "status" && (
                   <Text style={{ color: point.kind === "review" ? c.accent : c.statusDanger, fontWeight: "600" }}>{point.label}</Text>
                 )}
-                {stalled.has(g.id) && (
-                  <Text style={{ color: c.statusWarning }}>
-                    No recent progress · Last change {new Date(g.progressAt ?? g.updatedAt).toLocaleString("en-GB")}
-                  </Text>
-                )}
-                {g.steps && !g.stale && <StepProgress c={c} steps={g.steps} showTime={g.state === "active" && !point} />}
                 <GoalProgress c={c} goal={g} />
                 {goalActionLabel(g) !== goalStateLabel(g) && (
                   <Text style={{ color: goalQuestion(g) ? c.foreground : c.foregroundMuted }}>{goalActionLabel(g)}</Text>

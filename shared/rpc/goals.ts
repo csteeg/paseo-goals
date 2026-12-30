@@ -28,11 +28,10 @@ export const goalChange = defineRpc({
 });
 export const goalsWatch = defineSubscription({
   name: "goals.watch",
-  input: z.object({ agentId: agentId.optional(), includePlan: z.boolean().optional() }),
+  input: z.object({ agentId: agentId.optional() }),
   event: z.object({
     goals: z.array(liveGoal),
     result: resultCard.optional(),
-    plan: goalDetail.shape.plan.optional(),
     suggestion: z.enum(["waiting", "empty", "uncertain"]).optional(),
     c4Available: z.boolean().optional(),
   }),

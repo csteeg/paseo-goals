@@ -7,7 +7,6 @@ export const preferences = defineSettings({
   version: 1,
   schema: z.object({
     decisionMode: decisionMode.default("independent"),
-    stallMinutes: z.union([z.literal(0), z.literal(15), z.literal(30), z.literal(60), z.literal(120)]).optional(),
     goalMode: goalMode.default("smart"),
   }),
 });

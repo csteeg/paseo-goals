@@ -90,7 +90,6 @@ function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string, sett
                 scope: full ? g.scope : undefined,
                 criteria: full ? g.criteria : creating ? g.criteria.map(({ id, text, source }) => ({ id, text, source })) : undefined,
                 step: full ? g.step : undefined,
-                plan: full && !g.story ? g.plan : undefined,
                 report: full ? g.report : undefined,
                 question: full ? g.question : (g.question ?? undefined),
                 choices: full || g.question ? g.choices : undefined,
@@ -187,7 +186,7 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
   goals.listen(() => {
     feed = undefined;
   });
-  server.handle(goalsWatch, ({ agentId, includePlan }, { push, signal, paseo }) => {
+  server.handle(goalsWatch, ({ agentId }, { push, signal, paseo }) => {
     let last: unknown;
     host = paseo;
     let busy = false,
@@ -212,7 +211,6 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
                 c4Available: event.board.c4Available,
                 suggestion: goals.suggestion(agentId),
                 result: goal ? goals.result(goal.id) : undefined,
-                plan: goal && includePlan ? goals.currentPlan(goal.id) : undefined,
               };
               if (!isDeepStrictEqual(row, last)) {
                 await push(row);

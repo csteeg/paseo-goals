@@ -1,7 +1,7 @@
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { storySession } from "../../shared/goals/story-session.ts";
 import { personalSession } from "../../shared/goals/routing.ts";
-import { goalProgress, goalQuestion, goalStateLabel, stepPercent } from "../../shared/goals/display.ts";
+import { goalProgress, goalQuestion, goalStateLabel } from "../../shared/goals/display.ts";
 import type { GoalAction, GoalScope, GoalSummary } from "../../shared/goals/model.ts";
 
 export function terminal(goal: GoalSummary) {
@@ -34,7 +34,7 @@ export function sessionKind(agent: Session, hostId: string, workspaceId: string)
   return storySession(agent.labels, agent.metadata) ? "story" : null;
 }
 
-export function actionPoint(goal: GoalSummary, stalled = false) {
+export function actionPoint(goal: GoalSummary) {
   if (terminal(goal)) return null;
   if (goal.stale || goal.state === "conflict") return { label: goalStateLabel(goal), kind: "status" } as const;
   if (goal.nativeStart === "failed") return { label: "Not started", kind: "blocked" } as const;
@@ -42,17 +42,15 @@ export function actionPoint(goal: GoalSummary, stalled = false) {
   if (goal.scopeChange) return { label: "Review changes", kind: "review" } as const;
   if (goalQuestion(goal)) return { label: "Needs input", kind: "question" } as const;
   if (goal.state === "blocked" || goal.state === "limited") return { label: goalStateLabel(goal), kind: "blocked" } as const;
-  if (goal.state === "active" && goal.steps?.blocked) return { label: "Step blocked", kind: "blocked" } as const;
   if (goal.state === "review") return { label: "Needs review", kind: "review" } as const;
   if (goal.state === "draft") return { label: "Review proposal", kind: "review" } as const;
-  if (goal.state === "active" && stalled) return { label: "No recent progress", kind: "stalled" } as const;
   return null;
 }
 
-export function boardActions(goals: GoalSummary[], stalled: Set<string>) {
+export function boardActions(goals: GoalSummary[]) {
   const items = new Map<string, NonNullable<ReturnType<typeof actionPoint>>>();
   for (const goal of goals) {
-    const point = actionPoint(goal, stalled.has(goal.id));
+    const point = actionPoint(goal);
     if (point) items.set(goal.id, point);
   }
   return items;
@@ -61,18 +59,16 @@ export function boardActions(goals: GoalSummary[], stalled: Set<string>) {
 export function sessionPercent(goal?: GoalSummary) {
   if (!goal || goal.stale || goal.nativeStart || ["conflict", "pending", "draft", "stopped"].includes(goal.state)) return null;
   if (goal.state === "verified") return 100;
-  const steps = goal.steps && stepPercent(goal.steps);
-  if (steps != null) return steps;
   const criteria = goalProgress(goal);
   return criteria && Math.round((criteria.confirmed / criteria.total) * 100);
 }
 
-export function sessionStatus(goal?: GoalSummary, stalled = false) {
+export function sessionStatus(goal?: GoalSummary) {
   const percent = sessionPercent(goal);
   if (!goal) return { percent, title: "Set a goal" };
   const state = goalStateLabel(goal);
-  const notice = actionPoint(goal, stalled)?.label;
-  const basis = goal.state === "verified" ? "" : goal.steps?.total ? " of execution plan" : " of criteria confirmed";
+  const notice = actionPoint(goal)?.label;
+  const basis = goal.state === "verified" ? "" : " of criteria confirmed";
   const progress = percent === null ? "" : percent + "%" + basis;
   return { percent, title: ["Goal", state, notice !== state && notice, progress].filter(Boolean).join(" · ") };
 }

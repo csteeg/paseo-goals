@@ -96,7 +96,6 @@ export function createRecord(
     prior: "draft",
     requests: [],
     pendingScope: null,
-    plan: [],
     manualPause: false,
   });
 }

@@ -26,26 +26,8 @@ export const goalSummary = z.object({
   native: z.boolean(),
   nativeStart: z.enum(["queued", "confirming", "unconfirmed", "failed"]).optional(),
 });
-const percent = z.number().int().min(0).max(100).optional();
 export const decisionMode = z.enum(["wait", "independent", "recommendation"]);
 export type DecisionMode = z.infer<typeof decisionMode>;
-const estimateMinutes = z.number().int().min(1).max(10_000).optional();
-export const planStep = z.object({
-  id: text(64).optional(),
-  title: z.string(),
-  status: z.string(),
-  progress: percent,
-  estimateMinutes,
-});
-export type PlanStep = z.infer<typeof planStep>;
-const planItem = z.object({
-  id: text(64).optional(),
-  estimateMinutes,
-  title: text(160),
-  status: z.enum(["todo", "doing", "done", "blocked"]),
-  progress: percent,
-});
-const planUpdate = planItem.pick({ status: true, progress: true }).extend({ id: text(64) });
 const choices = z.array(text(160)).max(5);
 const deliverables = z.object({ summary: text(600), files: z.array(text(260)).max(12) });
 export const resultCard = z.object({
@@ -56,16 +38,6 @@ export type ResultCard = z.infer<typeof resultCard>;
 export const liveGoal = goalSummary.extend({
   scopeChange: z.boolean().optional(),
   reported: z.number().int().nonnegative().optional(),
-  progressAt: z.string().optional(),
-  steps: z
-    .object({
-      done: z.number(),
-      total: z.number(),
-      blocked: z.number(),
-      partial: z.number(),
-      effort: z.object({ total: z.number(), done: z.number(), partial: z.number(), remaining: z.number().optional() }).optional(),
-    })
-    .optional(),
 });
 export type GoalSummary = z.infer<typeof liveGoal>;
 export const goalScope = z.object({
@@ -97,21 +69,15 @@ export const goalVersion = z.object({
   revision: z.number(),
 });
 export const goalDetail = goalSummary.extend({
-  progressAt: z.string().optional(),
   choices: choices.default([]),
   recommendation: text(160).optional(),
   reversible: z.boolean().optional(),
-  timeline: z
-    .array(planStep.extend({ key: z.string(), at: z.string(), removed: z.boolean().optional() }))
-    .max(120)
-    .default([]),
   response: z
     .object({ question: text(300), answer: text(600), delivery: z.enum(["unknown", "sent"]) })
     .nullable()
     .default(null),
   report: deliverables.nullable().default(null),
   pendingScope: goalScope.nullable(),
-  plan: z.array(planStep),
   scope: goalScope,
   original: z.string(),
   criteria: z.array(criterion),
@@ -137,8 +103,6 @@ export const goalAction = z.discriminatedUnion("kind", [
     reversible: z.boolean().optional(),
     resolved: z.boolean().optional(),
     choices: choices.optional(),
-    plan: z.array(planItem).max(30).optional(),
-    updates: z.array(planUpdate.strict()).min(1).max(30).optional(),
     report: deliverables.optional(),
   }),
   evidenceItem.extend({ kind: z.enum(["confirm", "reject", "evidence"]) }),

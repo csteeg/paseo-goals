@@ -393,37 +393,6 @@ test("Changed, foreign and read-only questions cannot be answered. Uncertain del
   assert.ok(!sent[0]!.startsWith("/"));
 });
 
-test("Per-step progress is distinct from evidence, survives reload and ignores repeated updates", async (t) => {
-  const f = await setup(t);
-  await f.apply(start);
-  const action: GoalAction = {
-    kind: "step",
-    step: "Build",
-    question: null,
-    plan: [
-      { title: "Plan", status: "done" },
-      { title: "Build", status: "doing", progress: 40 },
-      { title: "Check", status: "todo" },
-    ],
-  };
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
-  const g = await f.apply(action);
-  t.mock.timers.tick(1000);
-  const repeat = await f.apply(action);
-  assert.equal(repeat.progressAt, g.progressAt);
-  assert.notEqual(repeat.updatedAt, g.updatedAt);
-  const next = await f.apply({ ...action, plan: [{ title: "Build", status: "blocked", progress: 70 }] });
-  assert.notEqual(next.progressAt, g.progressAt);
-  assert.equal(next.confirmed, 0);
-  const fresh = new Goals(f.deps);
-  await fresh.init();
-  assert.deepEqual(fresh.summaries()[0]?.steps, { done: 0, total: 1, blocked: 1, partial: 0.7 });
-  assert.equal(fresh.summaries()[0]?.reported, 0);
-  assert.equal(fresh.summaries()[0]?.progressAt, next.progressAt);
-  await assert.rejects(f.apply({ ...action, plan: [{ title: "Build", status: "doing", progress: 100 }] }));
-  await assert.rejects(f.apply({ ...action, choices: ["No question"] }));
-});
-
 test("A completion card retains relative file names without leaking into board summaries", async (t) => {
   const f = await setup(t);
   const g = await f.apply(start);
@@ -522,7 +491,6 @@ test("questions survive independent milestones and a restart without creating an
     kind: "step" as const,
     step: "Check references",
     question: null,
-    plan: [{ title: "Check", status: "doing" as const, estimateMinutes: 12, progress: 25 }],
   };
   await f.apply(next);
   const read = (await new Goals(f.deps).read(f.host, "test")).goal!;
@@ -530,9 +498,8 @@ test("questions survive independent milestones and a restart without creating an
   assert.deepEqual(read.choices, ask.choices);
   assert.equal(read.recommendation, "PDF");
   assert.equal(read.response, null);
-  assert.equal(read.plan[0]?.progress, 25);
   f.prefs.decisionMode = "wait";
-  await assert.rejects(f.apply({ ...next, step: "Next" }), /Wait for/);
+  await assert.rejects(f.apply({ ...next, step: "Next", report: { summary: "Done", files: [] } }), /Wait for/);
   const resolved = await f.apply({ ...next, resolved: true });
   assert.equal(resolved.question, null);
   assert.equal(resolved.recommendation, undefined);
@@ -598,7 +565,7 @@ test("Smart loads guidance on demand without changing goals or prompting on ever
   const { send, tool, prompt, engine, f } = await interactiveTool(t);
   assert.match(prompt, /testable multi-step work/);
   assert.match(tool.description, /action\.kind=read/);
-  assert.doesNotMatch(prompt, /evidenceBatch|estimateMinutes|criteria|requiresCode/);
+  assert.doesNotMatch(prompt, /evidenceBatch|criteria|requiresCode/);
   assert.ok(prompt.length < 175);
   assert.match(prompt, /Superpowers/);
   assert.equal(engine.goals.summaries().length, 0);
@@ -609,7 +576,6 @@ test("Smart loads guidance on demand without changing goals or prompting on ever
   assert.doesNotMatch(empty.instructions, /c4_progress|C4|evidenceBatch/);
   const active = await send(start);
   assert.match(active.instructions, /evidenceBatch/);
-  assert.match(active.instructions, /estimateMinutes/);
   assert.doesNotMatch(active.instructions, /c4_progress/);
   const step = await send({ kind: "step", step: "Collecting sources", question: null });
   assert.equal(step.instructions, undefined);
@@ -642,11 +608,10 @@ test("compact writes retain the latest revision and a full read restores details
   const created = (await send({ ...start, scope: { ...start.scope, criteria: ["Compare both", "Cite sources"] } })).goal;
   assert.equal(created.scope, undefined);
   assert.equal(created.criteria.length, 2);
-  const plan = [{ id: "s", title: "Sources", status: "doing", estimateMinutes: 10 }];
   const step = { kind: "step", step: "Collecting sources", question: null };
-  await send({ ...step, plan });
+  await send(step);
   const report = { summary: "Comparison ready", files: [] };
-  const changed = (await send({ ...step, updates: [{ id: "s", status: "done" }], report })).goal;
+  const changed = (await send({ ...step, report })).goal;
   assert.equal(changed.id, created.id);
   assert.equal(changed.revision, created.revision + 2);
   const items = created.criteria.map(({ id }: { id: string }) => ({ criterionId: id, note: "Sources checked" }));
@@ -654,25 +619,21 @@ test("compact writes retain the latest revision and a full read restores details
   for (const action of [
     { ...batch, items: [] },
     { ...batch, items: [{ ...items[0], kind: "confirm" }] },
-    { ...step, updates: [] },
-    { ...step, updates: [{ status: "done" }] },
   ]) {
     assert.equal(tool.input.safeParse({ action }).success, false);
   }
   const saved = (await send(batch)).goal;
   assert.equal(saved.revision, changed.revision + 1);
   for (const result of [changed, saved]) {
-    for (const key of ["scope", "criteria", "plan", "step", "report"]) assert.equal(result[key], undefined);
+    for (const key of ["scope", "criteria", "step", "report"]) assert.equal(result[key], undefined);
     assert.equal(result.nativeActive, false);
     assert.equal(result.state, "active");
   }
   const summary = engine.goals.summaries()[0]!;
-  assert.equal(summary.steps?.done, 1);
   assert.equal(summary.reported, 2);
   assert.equal(summary.confirmed, 0);
   const full = (await send({ kind: "read" })).goal;
   assert.deepEqual(full.scope, { ...start.scope, criteria: ["Compare both", "Cite sources"] });
-  assert.deepEqual(full.plan, [{ ...plan[0], status: "done" }]);
   assert.deepEqual(full.report, report);
   assert.equal(full.criteria[1].note, items[1].note);
   assert.equal(full.criteria[0].status, "reported");
@@ -721,42 +682,6 @@ test("evidence batches are atomic, retryable and cannot override a review", asyn
   assert.deepEqual((await new Goals(f.deps).read(f.host, "test")).goal?.criteria, reviewed.criteria);
 });
 
-test("step updates preserve order, estimates, history and pending decisions", async (t) => {
-  const f = await setup(t);
-  await f.apply(start);
-  const step = { kind: "step" as const, step: "Checking", question: null };
-  const plan = [
-    { id: "a", title: "A", status: "doing" as const, estimateMinutes: 30, progress: 40 },
-    { id: "b", title: "B", status: "todo" as const, estimateMinutes: 10 },
-  ];
-  const initial = await f.apply({ ...step, plan, question: "Which format?" });
-  const patch = { id: "a", status: "blocked" as const };
-  const action = { ...step, updates: [patch] };
-  await assert.rejects(f.apply({ ...action, plan }), /either/);
-  await assert.rejects(f.apply({ ...step, updates: [patch, patch] }), /only once/);
-  await assert.rejects(f.apply({ ...step, updates: [patch, { ...patch, id: "missing" }] }), /Unknown/);
-  await assert.rejects(f.apply({ ...step, updates: [{ ...patch, progress: 100 }] }), /completed/);
-  f.prefs.decisionMode = "wait";
-  await assert.rejects(f.apply(action), /Wait for/);
-  f.prefs.decisionMode = "independent";
-  const updated = await f.apply(action);
-  assert.equal(updated.revision, initial.revision + 1);
-  assert.deepEqual(updated.plan, [{ ...plan[0], status: "blocked" }, plan[1]]);
-  assert.equal(updated.question, initial.question);
-  assert.equal(updated.timeline.length, initial.timeline.length + 1);
-  assert.deepEqual((await f.apply(action)).timeline, updated.timeline);
-  const done = await f.apply({
-    ...step,
-    updates: [
-      { id: "a", status: "done" },
-      { id: "b", status: "doing", progress: 50 },
-    ],
-  });
-  assert.equal(done.plan[0]?.progress, undefined);
-  assert.equal(done.plan[1]?.progress, 50);
-  assert.equal(done.timeline.length, updated.timeline.length + 2);
-});
-
 test("the agent gets current waiting instructions and only a reversible recommendation may be used", async (t) => {
   const { f, engine, send } = await interactiveTool(t);
   await send(start);
@@ -770,29 +695,6 @@ test("the agent gets current waiting instructions and only a reversible recommen
   f.prefs.decisionMode = "wait";
   assert.match((await send({ kind: "read" })).whileWaiting, /Wait for/);
   assert.equal(engine.goals.summaries()[0]?.question, ask.question);
-});
-
-test("plan timeline records actual changes, follows stable IDs, caps size and survives restart", async (t) => {
-  const f = await setup(t);
-  await f.apply(start);
-  const build = { id: "build", title: "Build", status: "doing" as const, estimateMinutes: 90, progress: 25 };
-  const test = { id: "tests", title: "Check", status: "todo" as const, estimateMinutes: 10 };
-  const update = { kind: "step" as const, step: "Build", question: null, plan: [build, test] };
-  await assert.rejects(f.apply({ ...update, plan: [test, test] }));
-  const initial = await f.apply(update);
-  assert.equal(initial.timeline.length, 2);
-  assert.deepEqual((await f.apply({ ...update, plan: [test, build] })).timeline, initial.timeline);
-  const changed = await f.apply({ ...update, plan: [{ ...build, title: "Compile", progress: 50 }] });
-  assert.equal(changed.timeline.length, 4);
-  assert.equal(changed.timeline[2]?.key, initial.timeline[0]?.key);
-  assert.equal(changed.timeline.at(-1)?.removed, true);
-  const restored = (await new Goals(f.deps).read(f.host, "test")).goal!;
-  assert.deepEqual(restored.timeline, changed.timeline);
-  for (let n = 0; n < 5; n++) {
-    const plan = Array.from({ length: 30 }, (_, i) => ({ ...build, id: "s" + i, progress: n }));
-    const saved = await f.apply({ ...update, plan });
-    if (n === 4) assert.equal(saved.timeline.length, 120);
-  }
 });
 
 test("file links only resolve reported files in the original workspace and recheck paths after reporting", async (t) => {

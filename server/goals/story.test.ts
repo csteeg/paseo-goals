@@ -63,7 +63,6 @@ async function fixture(t: TestContext, provider = "codex") {
     settings: async () => settings,
     owned: async () => facts.owner,
     sources: {
-      plan: () => null,
       resolve: (id) => storyKeyFor(id),
       checks: (key, locked) =>
         key && (!locked || locked === row.Url)
@@ -352,20 +351,17 @@ test("G08: actual tool schemas, direct calls, session identity and reopening", a
     const tool = result!.tool;
     assert.doesNotThrow(() => z.toJSONSchema(tool.input));
     const schema = JSON.stringify(z.toJSONSchema(tool.input, { io: "input", target: "draft-7" }));
-    assert.doesNotMatch(schema, /objective|estimateMinutes|evidenceBatch|criterionId/);
+    assert.doesNotMatch(schema, /objective|evidenceBatch|criterionId/);
     assert.ok(schema.length < 450);
     // Paseo reconstructs its catalog with fromJSONSchema before the plugin validates the input.
     const wire = z.fromJSONSchema(JSON.parse(schema));
     const input = {
-      action: { kind: "step", step: "Build", question: null, updates: [{ id: "s", status: "doing", progress: 35 }] },
+      action: { kind: "step", step: "Build", question: null },
       id: "g",
       revision: 8,
       requestId: "req",
     };
     assert.deepEqual(tool.input.parse(wire.parse(input)), input);
-    assert.throws(() =>
-      tool.input.parse(wire.parse({ ...input, action: { ...input.action, updates: [{ id: "s", status: "doing", progress: 105 }] } })),
-    );
     const read = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
     assert.ok(!read.isError, read.text);
     const help = JSON.parse(read.text!).instructions;
@@ -509,51 +505,6 @@ test("A reassigned story cannot mutate old evidence or dispatch queued native wo
   assert.equal(f.sent.length, 0);
 });
 
-test("Plan and CI notifications skip unrelated goals, Git, provider and acceptance-criteria reads", async (t) => {
-  const f = await fixture(t, "local");
-  f.agent.labels["c4-target"] = "AB#7";
-  await f.apply(start);
-  const prepared: number[] = [];
-  f.deps.sources!.prepare = async (id) => {
-    prepared.push(id);
-    return true;
-  };
-  f.deps.sources!.plan = () => ({ agentId: "a", ticker: "Running unit tests", tickets: [] });
-  const read = t.mock.fn(f.deps.read!);
-  f.deps.read = read;
-  const checkout = t.mock.fn(f.deps.checkout!);
-  f.deps.checkout = checkout;
-  const story = t.mock.method(f.deps.sources!, "story");
-  await f.goals.updatePlans(23);
-  await f.goals.updateSources(f.p, false);
-  assert.deepEqual(prepared, []);
-  await f.goals.updatePlans(7);
-  assert.deepEqual(prepared, [7]);
-  assert.equal(f.goals.summaries()[0]?.step, "Running unit tests");
-  for (const probe of [read, checkout, story]) assert.equal(probe.mock.callCount(), 0);
-});
-
-test("Only the linked C4 plan contributes execution steps, including after completion", async (t) => {
-  const f = await fixture(t, "local");
-  f.agent.labels["c4-target"] = "AB#7";
-  await f.apply(start);
-  const tickets = [
-    { title: "Build", status: "done" },
-    { title: "Release", status: "doing" },
-  ];
-  f.deps.sources!.plan = () => ({ agentId: "other", tickets });
-  assert.equal(f.goals.summaries()[0]?.steps, undefined);
-  await assert.rejects(f.apply({ kind: "step", step: "Replace", question: null, plan: [{ title: "B", status: "done" }] }));
-  await assert.rejects(f.apply({ kind: "step", step: "Change", question: null, updates: [{ id: "b", status: "done" }] }), /c4_progress/);
-  f.deps.sources!.plan = () => ({ agentId: "a", tickets });
-  assert.deepEqual(f.goals.summaries()[0]?.steps, { total: 2, done: 1, blocked: 0, partial: 0 });
-  assert.equal((await f.refresh()).confirmed, 0);
-  const review = await f.apply({ kind: "finish" });
-  for (const c of review.criteria) await f.apply({ kind: "confirm", criterionId: c.id, note: "checked" });
-  f.deps.sources!.plan = () => null;
-  assert.equal((await f.refresh()).plan.length, 2);
-});
-
 test("Claude starts once on a late idle event and never reports a queued goal as running", async (t) => {
   const f = await fixture(t, "claude");
   const engine = registerGoals({ addHook() {}, handle() {} } as unknown as PluginServerContext, f.deps);
@@ -626,8 +577,6 @@ test("Claude starts once on a late idle event and never reports a queued goal as
   const read = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
   assert.equal(JSON.parse(read.text!).goal.nativeActive, true);
   assert.match(JSON.parse(read.text!).instructions, /evidenceBatch/);
-  assert.match(JSON.parse(read.text!).instructions, /c4_progress/);
-  assert.doesNotMatch(JSON.parse(read.text!).instructions, /estimateMinutes/);
   assert.equal(engine.goals.summaries()[0]?.native, true);
   assert.equal(engine.goals.summaries()[0]?.nativeStart, undefined);
 });
@@ -680,34 +629,6 @@ test("Expired unsent Claude requests cannot launch later and recover as retryabl
   await f.goals.failStart("a", generation);
   assert.equal((await f.refresh()).state, "active");
   assert.equal(f.sent.length, 1);
-});
-
-test("linked C4 estimates and timeline use only changed tickets of the owner without provider reads", async (t) => {
-  const f = await fixture(t, "local");
-  f.agent.labels["c4-target"] = "AB#7";
-  await f.apply(start);
-  const ticket = { id: "T01", title: "Build", status: "doing", progress: 40, estimateMinutes: 90 };
-  let tickets: (typeof ticket)[] = [];
-  f.deps.sources!.plan = () => ({ agentId: "a", tickets });
-  f.deps.sources!.prepare = async () => {
-    tickets = [ticket];
-    return true;
-  };
-  const read = t.mock.fn(f.deps.read!);
-  f.deps.read = read;
-  await f.goals.updatePlans(7);
-  const summary = f.goals.summaries()[0]!;
-  assert.equal(summary.steps?.effort?.remaining, 54);
-  await f.goals.updatePlans(7);
-  assert.equal(f.goals.summaries()[0]?.revision, summary.revision);
-  assert.equal(read.mock.callCount(), 0);
-  const restored = (await new Goals(f.deps).read(f.p, "a")).goal!;
-  assert.equal(restored.timeline.length, 1);
-  assert.equal(restored.plan[0]?.progress, 40);
-  f.deps.sources!.plan = () => ({ agentId: "other", tickets });
-  assert.equal(f.goals.summaries()[0]?.steps, undefined);
-  assert.deepEqual(f.goals.currentPlan(summary.id), []);
-  assert.deepEqual((await f.goals.read(f.p, "a")).goal?.plan, []);
 });
 
 test("a completed native run keeps a pending decision visible until the user answers it", async (t) => {

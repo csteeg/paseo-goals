@@ -1,25 +1,12 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Text, View } from "react-native";
-import { attention } from "../../shared/goals/activity.ts";
 import type { DecisionMode, GoalSummary, GoalDetail, ResultCard } from "../../shared/goals/model.ts";
-import { goalCountLabel, goalQuestion, stepPercent } from "../../shared/goals/display.ts";
+import { goalCountLabel, goalQuestion } from "../../shared/goals/display.ts";
 import { ReportedFiles } from "./files.tsx";
 import { Action, Field, row, type Controls } from "./controls.tsx";
 
 type Palette = PluginSurfaceProps["theme"]["colors"];
-
-// One local wake-up at the earliest deadline. No repeated RPC or provider reads.
-export function useStalled(goals: readonly GoalSummary[], minutes = 30) {
-  const [tick, wake] = useState(0);
-  const { stalled, next } = attention(goals, minutes, Date.now());
-  useEffect(() => {
-    if (!Number.isFinite(next)) return;
-    const timer = setTimeout(() => wake((n) => n + 1), Math.max(1, Math.min(next - Date.now(), 2147483647)));
-    return () => clearTimeout(timer);
-  }, [next, tick]);
-  return stalled;
-}
 
 export function Question({
   goal,
@@ -113,38 +100,6 @@ export function Result({ goal, result, c, onOpened }: { onOpened?: () => void; g
           Commit {result.commit.slice(0, 12)}
         </Text>
       )}
-    </View>
-  );
-}
-
-export function StepProgress({ steps, c, showTime }: { showTime: boolean; steps: NonNullable<GoalSummary["steps"]>; c: Palette }) {
-  const { total, done, blocked } = steps;
-  const effort = steps.effort ?? steps;
-  const left = showTime && steps.effort?.remaining;
-  const percent = stepPercent(steps);
-  if (percent === null) return null;
-  return (
-    <View style={{ gap: 4 }}>
-      <Text style={{ color: blocked ? c.statusDanger : c.foregroundMuted }}>
-        {percent}% · {done}/{total} steps done{steps.effort ? " · Weighted" : ""}
-        {blocked ? " · " + blocked + " blocked" : ""}
-      </Text>
-      {!!left && (
-        <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
-          About {left < 60 ? left + " min" : Math.floor(left / 60) + " h" + (left % 60 ? " " + (left % 60) + " min" : "")} of work left
-        </Text>
-      )}
-      <View
-        accessibilityRole="progressbar"
-        accessibilityLabel="Execution steps"
-        accessibilityValue={{ min: 0, max: 100, now: percent }}
-        style={{ height: 4, borderRadius: 2, overflow: "hidden", backgroundColor: c.border, flexDirection: "row" }}
-      >
-        <View style={{ height: 4, width: `${(effort.done / effort.total) * 100}%`, backgroundColor: c.accent }} />
-        {effort.partial > 0 && (
-          <View style={{ height: 4, width: `${(effort.partial / effort.total) * 100}%`, backgroundColor: c.accent, opacity: 0.4 }} />
-        )}
-      </View>
     </View>
   );
 }

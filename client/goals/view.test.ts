@@ -1,6 +1,5 @@
 import { findSvgIconProblem } from "@getpaseo/plugin";
 import { ringMark, ringSvg } from "./ring.ts";
-import { attention, countSteps } from "../../shared/goals/activity.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -54,24 +53,11 @@ test("session progress distinguishes reported evidence from confirmation and ver
   assert.deepEqual(goalProgress({ ...working, reported: 8 }), { confirmed: 1, reported: 2, total: 3 });
 });
 
-test("the session ring uses partial steps before criteria and never rounds an unfinished plan to 100%", () => {
-  const steps = countSteps([{ status: "done" }, { status: "doing", progress: 50 }, { status: "todo" }]);
-  assert.deepEqual(sessionStatus({ ...first, steps }), { percent: 50, title: "Goal · Native active · 50% of execution plan" });
-  assert.equal(sessionStatus({ ...first, steps: countSteps([{ status: "todo" }]) }).percent, 0);
-  const almost = countSteps([{ status: "done" }, { status: "blocked", progress: 99 }]);
-  assert.equal(sessionStatus({ ...first, steps: almost }).percent, 99);
-  assert.equal(sessionStatus({ ...first, steps: countSteps([{ status: "done" }]) }).percent, 100);
-  assert.equal(sessionStatus({ ...first, steps, state: "verified" }).percent, 100);
-  for (const state of ["pending", "draft", "conflict", "stopped"] as const) {
-    assert.equal(sessionStatus({ ...first, steps, state }).percent, null);
-  }
-});
-
 test("a question has a compact marker and long text stays inside the panel", () => {
   const waiting = { ...first, title: "🚀".repeat(60), story: null, question: "Ship today?" };
   assert.deepEqual(sessionStatus(waiting), { percent: 67, title: "Goal · Native active · Needs input · 67% of criteria confirmed" });
   assert.equal(sessionStatus({ ...waiting, state: "paused" }).percent, 67);
-  const stale = { ...waiting, provider: "claude", stale: true, steps: countSteps([{ status: "done" }]) };
+  const stale = { ...waiting, provider: "claude", stale: true };
   assert.deepEqual(sessionStatus(stale), { percent: null, title: "Goal · Out of date" });
   assert.equal(goalProgress(stale), null);
   const empty = { ...first, total: 0, confirmed: 0 };
@@ -178,29 +164,6 @@ test("a verified native goal must be cleared before deleting history or starting
   assert.ok(goalControls(local, true, false).deleteHistory);
 });
 
-test("Only active goals without pending questions have an inactivity deadline", () => {
-  const active = { ...first, updatedAt: "2026-01-03T11:29:00Z", progressAt: "2026-01-03T11:00:00Z" };
-  const due = Date.parse("2026-01-03T11:30:00Z");
-  const waiting = { ...active, id: "waiting", question: "Which option?" };
-  const ignored = [
-    waiting,
-    { ...active, stale: true },
-    { ...active, steps: { total: 1, done: 0, partial: 0, blocked: 1 } },
-    ...(["paused", "limited", "verified", "review", "draft", "pending", "conflict", "stopped", "blocked", "completed"] as const).map(
-      (state) => ({ ...active, state }),
-    ),
-  ];
-  assert.equal(attention(ignored, 30, due).stalled.size, 0);
-  assert.equal(attention([active], 30, due - 1).next, due);
-  assert.ok(attention([active], 30, due).stalled.has(active.id));
-  assert.equal(attention([active], 0, due).next, Infinity);
-  assert.equal(attention([active], 0, due).stalled.size, 0);
-  assert.equal(sessionStatus(active, true).percent, 67);
-  assert.match(sessionStatus(active, true).title, /No recent progress/);
-  assert.equal(sessionStatus(waiting, true).percent, 67);
-  assert.equal(sessionStatus({ ...active, steps: { done: 0, total: 1, partial: 0, blocked: 1 } }).percent, 0);
-});
-
 test("A queue reservation is distinct from a native acknowledgement and a tracking-only record", () => {
   for (const [nativeStart, label] of [
     ["queued", "Native start queued"],
@@ -223,43 +186,16 @@ test("A queue reservation is distinct from a native acknowledgement and a tracki
   assert.equal(sessionStatus({ ...first, native: false }).title, "Goal · Tracking only · 67% of criteria confirmed");
 });
 
-test("weighted effort drives the same ring as the plan, and time needs actual progress and estimates", () => {
-  const done = { status: "done", estimateMinutes: 10 };
-  const doing = { status: "doing", progress: 50, estimateMinutes: 90 };
-  const steps = countSteps([done, doing]);
-  assert.equal(sessionStatus({ ...first, steps }).percent, 55);
-  assert.deepEqual(steps?.effort, { total: 100, done: 10, partial: 45, remaining: 45 });
-  assert.equal(sessionStatus({ ...first, steps: countSteps([done, { status: "todo" }]) }).percent, 25);
-  for (const plan of [
-    [done, { status: "todo", estimateMinutes: 90 }],
-    [doing, { status: "todo" }],
-    [{ ...doing, status: "blocked" }],
-    [doing, { status: "doing", estimateMinutes: 10 }],
-  ]) {
-    assert.equal(countSteps(plan)?.effort?.remaining, undefined);
-  }
-  assert.equal(
-    sessionStatus({
-      ...first,
-      steps: countSteps([
-        { ...done, estimateMinutes: 10000 },
-        { status: "todo", estimateMinutes: 1 },
-      ]),
-    }).percent,
-    99,
-  );
-});
-
-test("actions count a goal once, prefer questions and distinguish a stalled job from a real blocker", () => {
+test("actions count a goal once and prefer questions over blockers", () => {
   const question = { ...first, id: "q", state: "blocked" as const, question: "Which format?" };
-  const blocked = { ...first, id: "b", steps: countSteps([{ status: "blocked" }]) };
+  const blocked = { ...first, id: "b", state: "limited" as const };
   const stale = { ...question, id: "s", stale: true };
   const stopped = { ...first, id: "final", state: "stopped" as const };
-  const index = boardActions([first, question, blocked, stale, stopped], new Set([first.id, "q"]));
-  assert.equal(index.size, 4);
+  const index = boardActions([first, question, blocked, stale, stopped]);
+  assert.equal(index.size, 3);
   assert.deepEqual(
     [...index.values()].map((point) => point.kind),
-    ["stalled", "question", "blocked", "status"],
+    ["question", "blocked", "status"],
   );
   assert.equal(actionPoint({ ...question, question: null, state: "active" }), null);
   assert.equal(actionPoint({ ...first, scopeChange: true })?.kind, "review");
@@ -272,7 +208,6 @@ test("the ring distinguishes decisions, review, pending verification and actual 
   assert.equal(ringMark(undefined), "add");
   assert.deepEqual(sessionStatus(undefined), { percent: null, title: "Set a goal" });
   assert.equal(ringMark(first), "progress");
-  assert.equal(ringMark(first, true), "stalled");
   assert.equal(ringMark({ ...first, state: "blocked" }), "blocked");
   assert.equal(ringMark({ ...first, state: "blocked", question: "Which format?" }), "question");
   assert.equal(ringMark({ ...first, state: "draft", nativeStart: "failed" }), "blocked");
@@ -289,19 +224,7 @@ test("the ring distinguishes decisions, review, pending verification and actual 
 });
 
 test("Paseo accepts every ring and the arc starts at the top and advances clockwise", () => {
-  const variants = [
-    "progress",
-    "add",
-    "question",
-    "blocked",
-    "review",
-    "verified",
-    "pending",
-    "stalled",
-    "paused",
-    "status",
-    "stopped",
-  ] as const;
+  const variants = ["progress", "add", "question", "blocked", "review", "verified", "pending", "paused", "status", "stopped"] as const;
   const shapes = new Set(variants.map((mark) => ringSvg(mark, 50)));
   assert.equal(shapes.size, variants.length);
   for (const mark of variants) {

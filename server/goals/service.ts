@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import { completion, countSteps } from "../../shared/goals/activity.ts";
-import { clearQuestion, deliveredFile, progressTime, recordPlan, recordStep } from "./activity.ts";
+import { completion } from "../../shared/goals/activity.ts";
+import { clearQuestion, deliveredFile, recordStep } from "./activity.ts";
 import type { GoalSources, Host as Paseo, Preferences } from "./ports.ts";
 import type { z } from "zod";
 import { goalDetail, sameStory, type StoryKey, type GoalMode } from "../../shared/goals/model.ts";
@@ -121,16 +121,6 @@ export class Goals {
       (!nonce || nonce === this.sessions.get(id)?.nonce)
     );
   }
-  private readonly planActivity = new Map<string, string>();
-  private linkedPlan(g: SavedGoal) {
-    if (!g.story) return;
-    const plan = this.deps.sources?.plan(g.story.id);
-    if (plan?.agentId === g.agentId && (!plan.story || sameStory(plan.story, g.story))) return plan;
-  }
-  currentPlan(id: string) {
-    const g = this.repo.get(id);
-    return g && g.story && !terminal(g) ? (this.linkedPlan(g)?.tickets.map((item) => ({ ...item })) ?? []) : undefined;
-  }
   result(id: string) {
     const g = this.repo.get(id);
     return g && completion(g);
@@ -157,14 +147,6 @@ export class Goals {
     return this.repo.all().map((g) => {
       const summary = asSummary(g);
       if (g.pendingScope || g.incoming) summary.scopeChange = true;
-      const plan = terminal(g) ? undefined : this.linkedPlan(g);
-      summary.steps = countSteps(plan?.tickets ?? (g.story && !terminal(g) ? [] : g.plan));
-      summary.progressAt = g.progressAt ?? g.updatedAt;
-      if (plan) {
-        summary.step = plan.ticker || summary.step;
-        const activity = this.planActivity.get(g.id);
-        if (activity && activity > summary.progressAt) summary.progressAt = activity;
-      }
       return summary;
     });
   }
@@ -260,8 +242,6 @@ export class Goals {
   }
   planOwner(work: number, agentId: string, key: StoryKey | null) {
     if (this.repo.incomplete || !key || key.id !== work) return false;
-    const plan = this.deps.sources?.plan(work);
-    if (plan?.story && !sameStory(plan.story, key)) return false;
     if (this.repo.forAgent(agentId).some((g) => g.story?.id === work && !sameStory(g.story, key))) return false;
     let found: SavedGoal | undefined;
     for (const g of this.repo.all()) {
@@ -274,18 +254,7 @@ export class Goals {
     g.updatedAt = now();
     g.revision++;
     recount(g);
-    if (terminal(g)) this.planActivity.delete(g.id);
     if (!g.question) clearQuestion(g);
-    if (g.story && !terminal(this.repo.get(g.id) ?? g)) {
-      const plan = this.linkedPlan(g);
-      if (plan)
-        recordPlan(
-          g,
-          plan.tickets.map((item) => ({ ...item })),
-          g.updatedAt,
-        );
-    }
-    g.progressAt = progressTime(this.repo.get(g.id), g, g.updatedAt);
     requireGoal((await this.deps.owned()) && !this.stopped, "Only the active Paseo Goals installation can save a goal.");
     await this.repo.save(g);
     this.notify(!!g.story);
@@ -363,16 +332,6 @@ export class Goals {
       detail = goalDetail.parse(preview);
       write = false;
       message = "This native goal is managed outside Paseo Goals. Use the original session to manage it.";
-    }
-    if (g && detail?.story && !terminal(detail)) {
-      const plan = this.linkedPlan(g);
-      if (plan) {
-        detail.plan = plan.tickets.map((item) => ({ ...item }));
-        detail.step = plan.ticker || detail.step;
-      } else {
-        detail.plan = [];
-        detail.timeline = [];
-      }
     }
     if (g?.state === "draft" && nativeProvider(n) && occupied(n))
       message = "A native goal already exists. Review it in the original chat before starting this draft.";
@@ -664,8 +623,6 @@ export class Goals {
             g.title = scope.title;
             g.pendingScope = null;
           }
-          g.plan = [];
-          g.timeline = [];
           g.report = null;
           g.step = "";
           g.question = null;
@@ -894,36 +851,6 @@ export class Goals {
     }
     this.pendingGeneration.delete(g.agentId);
     await this.save(g);
-  }
-  async updatePlans(changedId?: number) {
-    const sources = this.deps.sources;
-    if (this.stopped || !sources?.prepare) return;
-    const ids = new Set(
-      this.repo
-        .all()
-        .flatMap((g) => (g.story && !terminal(g) && (changedId === undefined || g.story.id === changedId) ? [g.story.id] : [])),
-    );
-    for (const id of ids) {
-      if (this.stopped) return;
-      const previous = sources.plan(id);
-      await sources.prepare(id);
-      const next = sources.plan(id);
-      if (next?.agentId) {
-        const changed = !same(previous, next);
-        for (const goal of this.repo.forAgent(next.agentId)) {
-          if (terminal(goal) || goal.story?.id !== id || !this.linkedPlan(goal)) continue;
-          if (changed) this.planActivity.set(goal.id, now());
-          if (same(goal.plan, next.tickets)) continue;
-          await this.repo.run(goal.agentId, async () => {
-            const current = this.repo.get(goal.id);
-            if (!current || terminal(current) || this.stopped || !enabled(this.mode(current.agentId, await this.deps.settings()))) return;
-            const plan = this.linkedPlan(current);
-            if (plan && !same(current.plan, plan.tickets)) await this.save(structuredClone(current));
-          });
-        }
-      }
-    }
-    if (ids.size) this.notify(true);
   }
   async updateSources(p: Paseo, storyChanged: boolean) {
     if (this.stopped) return;

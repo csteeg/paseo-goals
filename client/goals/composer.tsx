@@ -9,7 +9,6 @@ import { ComposerPill, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { preferences } from "../../shared/settings.ts";
 import { GoalPanel } from "./detail.tsx";
 import { sessionFeed } from "./session-feed.ts";
-import { useStalled } from "./activity.tsx";
 import { useMemo } from "react";
 import { ringColor, ringMark, ringSvg } from "./ring.ts";
 import { forAgent, sessionKind, sessionStatus } from "./view.ts";
@@ -35,20 +34,11 @@ function Content(props: PluginComposerPillPopoverProps) {
 export function addGoalComposer(client: PluginClientContext) {
   const useSession = sessionFeed(client);
 
-  function SessionGoal({
-    theme,
-    host,
-    agentId,
-    openPopover,
-    story,
-    minutes,
-  }: PluginComposerPillItemProps & { story: boolean; minutes?: number }) {
+  function SessionGoal({ theme, host, agentId, openPopover, story }: PluginComposerPillItemProps & { story: boolean }) {
     const { goals, c4Available } = useSession(host.id, agentId);
-    const stalled = useStalled(goals, minutes);
     const goal = forAgent(goals, agentId);
-    const late = !!goal && stalled.has(goal.id);
-    const { percent, title } = sessionStatus(goal, late);
-    const mark = ringMark(goal, late);
+    const { percent, title } = sessionStatus(goal);
+    const mark = ringMark(goal);
     const color = ringColor(mark, theme.colors);
     const icon = useMemo(() => {
       const vector = { svg: ringSvg(mark, percent) };
@@ -64,7 +54,7 @@ export function addGoalComposer(client: PluginClientContext) {
     const settings = useSettings(preferences);
     const kind = useAgent(props.agentId, (agent) => sessionKind(agent, props.host.id, props.workspaceId));
     if (!kind || settings.status !== "ready" || settings.values.goalMode === "off") return null;
-    return <SessionGoal {...props} story={kind === "story"} minutes={settings.values.stallMinutes} />;
+    return <SessionGoal {...props} story={kind === "story"} />;
   }
 
   return client.addComposerPillItem({ id: "paseo-goals", title: "Paseo Goal", Component: GoalComposer });

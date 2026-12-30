@@ -24,7 +24,6 @@ export function c4Sources(enabled: () => Promise<boolean>, call = query): GoalSo
   return {
     prepare: async (id) => !!(await load(id, false)),
     resolve: (id) => (id === null ? null : (rows.get(id)?.key ?? null)),
-    plan: (id) => rows.get(id)?.plan,
     story: async (key) => {
       const row = await load(key.id, true);
       if (!row?.source || !sameStory(key, row.key)) throw Error();
@@ -45,8 +44,7 @@ export function linkC4(
 ) {
   let version = crypto.randomUUID();
   let since = "",
-    checks = "",
-    plans = "";
+    checks = "";
   let epoch = "",
     state: { goals: PrGoal[]; problem: string | null } = { goals: [], problem: null };
   const listeners = new Set<() => void>();
@@ -88,19 +86,14 @@ export function linkC4(
           setAvailable(true);
           refresh(true);
         } else if (next && checks !== next.checks) refresh(false);
-        if (next && plans && plans !== next.plans) {
-          // A missed or batched event may cover multiple plans. In that case reload active plans once.
-          await goals.updatePlans(next.lastPlan?.previous === plans ? next.lastPlan.id : undefined);
-        }
         checks = next?.checks ?? "";
-        plans = next?.plans ?? "";
         since = next?.version ?? "";
         const data = next?.data ?? legacy;
         if (data) publish({ goals: data.goals, problem: data.problem });
         if (legacy) return "legacy" as const;
       } catch {
         if (epoch) {
-          epoch = since = checks = plans = "";
+          epoch = since = checks = "";
           setAvailable(false);
           refresh(true);
           publish({ goals: [], problem: "C4 disconnected. Paseo Goals will try to reconnect." });
@@ -119,7 +112,7 @@ export function linkC4(
       channel.stop();
     },
     reset() {
-      epoch = since = checks = plans = "";
+      epoch = since = checks = "";
       channel.wake();
       setAvailable(false);
       publish({ goals: [], problem: null });

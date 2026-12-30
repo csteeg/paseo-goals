@@ -7,9 +7,8 @@ import { goalRead, goalChange, type GoalResponse } from "../../shared/rpc/goals.
 import { goalStateLabel } from "../../shared/goals/display.ts";
 import { GoalProgress } from "./progress.tsx";
 import { reportedCount } from "../../shared/goals/model.ts";
-import { Plan } from "./plan.tsx";
 import { ReportedFiles } from "./files.tsx";
-import { Question, Result, useStalled } from "./activity.tsx";
+import { Question, Result } from "./activity.tsx";
 import { completion } from "../../shared/goals/activity.ts";
 import type { DecisionMode, Criterion, GoalAction, GoalDetail as Detail } from "../../shared/goals/model.ts";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
@@ -209,12 +208,10 @@ function RecordView({
   onOpened,
   statusCheck,
   decisionMode,
-  stalled,
 }: {
   onOpened: () => void;
   statusCheck?: React.ReactNode;
   decisionMode: DecisionMode;
-  stalled: boolean;
   data: GoalResponse;
   goal: Detail;
   edit: () => void;
@@ -229,7 +226,6 @@ function RecordView({
   const writable = actions.mutable;
   const canEdit = writable && !goal.pendingScope && !goal.incoming && goal.state !== "limited";
   const result = completion(goal);
-  const blocked = goal.plan.find((item) => item.status === "blocked");
   const canConfirm = !goal.stale && (goal.scope.requiresCode === false || !!goal.head);
   const verifyLabel = goal.scope.requiresCode === false ? "Recheck" : "Recheck code";
   const command = (label: string, icon: string, action: GoalAction, primary = false) => (
@@ -290,13 +286,9 @@ function RecordView({
       ) : (
         <GoalNotice key={goal.revision} c={c} goal={goal} message={data.message} />
       )}
-      {!goal.stale && !goal.question && (goal.state === "blocked" || goal.state === "limited" || (goal.state === "active" && blocked)) && (
+      {!goal.stale && !goal.question && (goal.state === "blocked" || goal.state === "limited") && (
         <Text style={{ color: c.statusDanger, fontWeight: "600" }}>
-          {goal.state === "limited"
-            ? "Check the provider limit."
-            : blocked
-              ? "Blocked · " + blocked.title
-              : "Check the blocker in the original session."}
+          {goal.state === "limited" ? "Check the provider limit." : "Check the blocker in the original session."}
         </Text>
       )}
       <ScopeChanges goal={goal} writable={writable && !final} c={c} busy={busy} submit={submit} />
@@ -311,7 +303,6 @@ function RecordView({
       />
       {goal.response?.delivery === "sent" && !final && <Text style={muted}>Answer sent · {goal.response.answer}</Text>}
       {!!goal.step && !goal.stale && !final && <Text style={{ color: c.foregroundMuted }}>{goal.step}</Text>}
-      <Plan goal={goal} c={c} showTime={goal.state === "active" && !goal.question && !goal.incoming && !goal.pendingScope && !stalled} />
       {!result && goal.report && <ReportedFiles goal={goal} files={goal.report.files} c={c} onOpened={onOpened} />}
       <Text selectable style={{ color: c.foreground }}>
         {goal.scope.objective}
@@ -467,9 +458,8 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
   const [editor, setEditor] = useState<"new" | Detail | null>(null);
   const data = details.data;
   const goal = data?.goal;
-  const { goals, plan, suggestion } = useGoalFeed(hostId, agentId);
+  const { goals, suggestion } = useGoalFeed(hostId, agentId);
   const live = id ? goals.find((g) => g.id === id) : forAgent(goals, agentId);
-  const stalled = useStalled(live ? [live] : [], settings.status === "ready" ? settings.values.stallMinutes : 0);
   const refresh = details.refetch;
   useEffect(() => {
     if (mode !== "off" && !busy && live && (!goal || live.id !== goal.id || live.revision > goal.revision)) void refresh();
@@ -525,11 +515,6 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
           <Action c={c} label="Open session" icon="ExternalLink" onPress={() => openAgent({ agentId, serverId: hostId })} />
         </View>
       )}
-      {live && stalled.has(live.id) && (
-        <Text style={{ color: c.statusWarning }}>
-          No recent progress. Last change {date(live.progressAt ?? live.updatedAt)}. Check the session before intervening.
-        </Text>
-      )}
       {details.isError && !error && (
         <Text accessibilityRole="alert" selectable style={{ color: c.statusDanger }}>
           These details may be out of date. Refresh the goal.
@@ -573,10 +558,9 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
             goal.workspaceId && openWorkspace ? openWorkspace({ workspaceId: goal.workspaceId, serverId: hostId }) : close()
           }
           decisionMode={settings.status === "ready" ? settings.values.decisionMode : "independent"}
-          stalled={stalled.has(goal.id)}
           {...controls}
           data={data}
-          goal={goal.story && live?.id === goal.id && live.revision === goal.revision && plan ? { ...goal, step: live.step, plan } : goal}
+          goal={goal}
           edit={() => setEditor(goal)}
         />
       ) : (

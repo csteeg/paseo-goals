@@ -58,6 +58,8 @@ export function reason(error: unknown) {
 const nativeProvider = (n: NativeSnapshot) => n.provider === "codex" || n.provider === "claude";
 const canWaitForNative = (n: NativeSnapshot) =>
   nativeProvider(n) && !!n.threadId && n.retryable !== false && n.state === "unknown" && !n.id && !n.objective;
+// Resume sends the current scope, so an unsent change to a goal on hold is not lost.
+const onHold = (state: SavedGoal["state"]) => state === "paused" || state === "blocked";
 // Continue a paused or blocked goal with its current scope. Claude drops a goal once it ended or was paused.
 function restart(g: SavedGoal, n: NativeSnapshot): NativeCommand {
   const objective = nativeObjective(g);
@@ -248,10 +250,12 @@ export class Goals {
       ? g.generation
       : undefined;
   }
-  async failStart(agentId: string, generation: string) {
+  async failStart(agentId: string, generation: string, busy = false) {
     return this.repo.run(agentId, async () => {
       if (this.stopped || this.queuedStart(agentId) !== generation) return;
       const g = structuredClone(this.find(agentId)!);
+      // The end of the running turn sends a restart that the user already asked for.
+      if (busy && onHold(g.prior)) return;
       this.pendingGeneration.delete(agentId);
       g.state = g.prior;
       g.pending = null;
@@ -474,7 +478,7 @@ export class Goals {
         observe(g, n);
       }
       if (g.pending && !g.dispatched && this.pendingGeneration.get(agentId) !== g.generation) {
-        if (g.pending.kind === "revise") conflict(g, "The revision was interrupted. Check the native goal.");
+        if (g.pending.kind === "revise" && !onHold(g.prior)) conflict(g, "The revision was interrupted. Check the native goal.");
         else g.state = g.prior;
         g.pending = null;
         if (g.state === "draft") {
@@ -668,7 +672,7 @@ export class Goals {
           g.message = "Tracking only. Native controls are unavailable.";
         }
       } else if (a.kind === "revise" || a.kind === "acceptRevision" || a.kind === "acceptSource") {
-        const waiting = g.state === "paused" || g.state === "blocked";
+        const waiting = onHold(g.state);
         requireGoal(
           !g.pending && (["active", "draft", "review"].includes(g.state) || (waiting && (via || a.kind !== "revise"))),
           waiting ? "Resume the goal before revising it." : "This goal can change once the provider limit is lifted.",
@@ -804,7 +808,7 @@ export class Goals {
         if (g.native) queue(g, { kind: "pause" });
         else g.state = "paused";
       } else if (a.kind === "resume") {
-        requireGoal(["paused", "blocked"].includes(g.state) && !g.stale && !g.incoming && !g.pendingScope);
+        requireGoal(onHold(g.state) && !g.stale && !g.incoming && !g.pendingScope);
         if (g.native) queue(g, restart(g, n));
         else g.state = "active";
       } else if (a.kind === "stop") {
@@ -1057,6 +1061,7 @@ export class Goals {
         : sameGoal(g, n) &&
           (n.state === g.prior ||
             blocked ||
+            (cmd.kind === "revise" && n.state === "active") ||
             (n.state === "complete" && (g.prior === "review" || g.prior === "verified" || g.prior === "completed"))));
     if (!valid && cmd.kind === "create" && g.prior === "draft" && !occupied(n) && matchesBinding(g, n)) {
       this.pendingGeneration.delete(g.agentId);
@@ -1117,7 +1122,7 @@ export class Goals {
         g.nativeStart = "failed";
       }
       g.message = "Command not sent. Check /goal and the queue.";
-      if (cmd.kind === "revise") conflict(g, "The plugin and the provider have different goals. Check the session.");
+      if (cmd.kind === "revise" && !onHold(g.prior)) conflict(g, "The plugin and the provider have different goals. Check the session.");
     }
     this.pendingGeneration.delete(g.agentId);
     await this.save(g);
@@ -1204,7 +1209,7 @@ export class Goals {
       if (!current()) return;
       if (g.pending && !g.dispatched && (!success || this.pendingGeneration.get(agentId) !== g.generation)) {
         this.pendingGeneration.delete(agentId);
-        if (g.pending.kind === "revise") conflict(g, "The revision was interrupted. Check the native goal.");
+        if (g.pending.kind === "revise" && !onHold(g.prior)) conflict(g, "The revision was interrupted. Check the native goal.");
         else g.state = g.prior;
         g.pending = null;
         if (g.state === "draft") {

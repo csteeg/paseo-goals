@@ -265,7 +265,8 @@ export function conflict(g: SavedGoal, reason: string) {
 }
 /** Claude only: a missing Codex row does not prove that a person cleared the goal. */
 export function clearedByUser(g: SavedGoal, n: NativeSnapshot) {
-  const waiting = !g.pending || (!g.dispatched && g.pending.kind !== "create");
+  // A blocked goal only queues a create while its ended record is there, so none is a later clear.
+  const waiting = !g.pending || (!g.dispatched && (g.pending.kind !== "create" || g.prior === "blocked"));
   return g.provider === "claude" && g.native && !g.manualPause && n.state === "none" && waiting;
 }
 export function closeCleared(g: SavedGoal) {

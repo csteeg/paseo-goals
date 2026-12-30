@@ -293,15 +293,17 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
             return;
           }
           // No general polling. Back off only while this exact start is known to be unsent.
+          let busy = false;
           try {
             for (const delay of [0, 600, 2000, 5000]) {
               if (delay) await wait(delay, undefined, { signal, ref: false });
               if (signal.aborted || goals.queuedStart(id) !== start) return;
-              if (!(await waitForIdle(p, id, signal))) break;
+              busy = !(await waitForIdle(p, id, signal));
+              if (busy) break;
               if ((await goals.afterTurn(p, id, true, { generation: start, signal })) !== "retry") break;
             }
           } finally {
-            if (!signal.aborted && goals.queuedStart(id) === start) await goals.failStart(id, start);
+            if (!signal.aborted && goals.queuedStart(id) === start) await goals.failStart(id, start, busy);
           }
         })
         .catch(() => {})

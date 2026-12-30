@@ -56,7 +56,7 @@ test("Bridge validates settings, project, commit source and rotating profile cap
   assert.equal(linkedSummary.safeParse([{ story: null }]).success, false);
 });
 
-test("A fresh host discovers C4 even when there are no PR goals and drops the link in Monitor", async (t) => {
+test("A fresh host discovers C4 even when there are no PR goals and drops the link in Off", async (t) => {
   const folder = await mkdtemp(join(tmpdir(), "goals-auto-"));
   const home = process.env.PASEO_HOME;
   const data = process.env.PASEO_GOALS_DATA;
@@ -104,7 +104,7 @@ test("A fresh host discovers C4 even when there are no PR goals and drops the li
   const first = (await query("goals", { kind: "summary", since: "" })) as { version: string; goals: unknown };
   assert.deepEqual(first.goals, []);
   assert.deepEqual(await query("goals", { kind: "summary", since: first.version }), { version: first.version, goals: null });
-  values.goalMode = "monitor";
+  values.goalMode = "off";
   changed();
   await assert.rejects(query("goals", { kind: "summary" }));
   assert.equal(events.at(-1), false);

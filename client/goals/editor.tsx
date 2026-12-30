@@ -26,17 +26,18 @@ export function GoalEditor({
   nativeRequired?: boolean;
   canQueue?: boolean;
 } & Controls) {
-  const propose = !native && nativeRequired;
+  const draftOnly = !native && nativeRequired && !canQueue;
   const [scope, setScope] = useState(before ?? initial);
   const [reason, setReason] = useState("");
   const change = (patch: Partial<GoalScope>) => setScope({ ...scope, ...patch });
   const parsed = goalScope.safeParse(scope);
   const diff = before ? scopeDiff(before, parsed.success ? parsed.data : scope) : [];
-  const save = async (draft: boolean) => {
+  const empty = !before && !scope.criteria.length && !scope.checkPr;
+  const save = async () => {
     if (changed || !parsed.success) return;
     const updated = before
       ? await submit({ kind: "revise", scope: parsed.data, reason: reason.trim() })
-      : await submit({ kind: draft ? "propose" : "create", scope: parsed.data, original: parsed.data.objective });
+      : await submit({ kind: "create", scope: parsed.data, original: parsed.data.objective });
     if (updated) cancel();
   };
   const check = (key: "checkPr" | "requiresCode", label: string) => {
@@ -107,13 +108,15 @@ export function GoalEditor({
           )}
         </>
       )}
-      {!parsed.success && <Text style={{ color: c.foregroundMuted }}>Enter a title, an outcome and text for each criterion.</Text>}
+      {(!parsed.success || empty) && (
+        <Text style={{ color: c.foregroundMuted }}>Enter a title, an outcome and at least one criterion.</Text>
+      )}
       {!before && (
         <Text style={{ color: c.foregroundMuted }}>
           {canQueue
             ? "Paseo can start this goal automatically once the chat is idle and the provider confirms there is no other goal."
-            : propose
-              ? "Native status unavailable. Save a proposal and refresh before starting."
+            : draftOnly
+              ? "Native status unavailable. Save a draft and refresh before starting."
               : native
                 ? "Starting this goal may start the agent immediately."
                 : "Tracking only. Paseo Goals will not start an execution loop."}
@@ -123,14 +126,11 @@ export function GoalEditor({
         <Action
           c={c}
           primary
-          icon={before || (propose && !canQueue) ? "Save" : canQueue || native ? "Play" : "Target"}
-          label={before ? "Save changes" : canQueue ? "Start when idle" : propose ? "Save proposal" : native ? "Start goal" : "Track goal"}
-          onPress={() => void save(!!propose && !canQueue)}
-          disabled={changed || busy || !parsed.success || (!!before && (!reason.trim() || !diff.length))}
+          icon={before || draftOnly ? "Save" : canQueue || native ? "Play" : "Target"}
+          label={before ? "Save changes" : canQueue ? "Start when idle" : draftOnly ? "Save draft" : native ? "Start goal" : "Track goal"}
+          onPress={() => void save()}
+          disabled={changed || busy || empty || !parsed.success || (!!before && (!reason.trim() || !diff.length))}
         />
-        {!before && canQueue && (
-          <Action c={c} label="Save proposal" icon="Save" onPress={() => void save(true)} disabled={busy || !parsed.success} />
-        )}
         <Action c={c} label="Cancel" icon="Undo2" onPress={cancel} disabled={busy} />
       </View>
     </View>

@@ -13,7 +13,7 @@ import { eligible, toolName, targetOf } from "./policy.ts";
 import { Goals, reason, type GoalDeps } from "./service.ts";
 import { terminal, requireGoal } from "./state.ts";
 
-function toolInput(mode: GoalMode) {
+function toolInput() {
   const [create, revise, step, evidence] = goalAction.options;
   // Paseo publishes the input side of the pipe. It parses every call through
   // both sides before execute, including updates from older conversations.
@@ -30,7 +30,7 @@ function toolInput(mode: GoalMode) {
       action: z.discriminatedUnion("kind", [
         z.object({ kind: z.literal("read") }),
         z.object({ kind: z.enum(["pause", "verify"]) }),
-        mode === "smart" || mode === "always" ? create : create.extend({ kind: z.literal("propose") }),
+        create,
         revise,
         step,
         evidence.extend({ kind: z.literal("evidence") }),
@@ -46,12 +46,12 @@ function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string, sett
   return defineAgentTool({
     name: toolName,
     description: "Goals. First action.kind=read.",
-    input: toolInput(mode),
+    input: toolInput(),
     execute: async ({ action, id, revision, requestId }, { agent, paseo, signal }) => {
       try {
         requireGoal(!signal.aborted && agent.id === agentId && !agent.background && !agent.parentAgentId);
         requireGoal(
-          ["read", "create", "propose"].includes(action.kind) || (id !== undefined && revision !== undefined),
+          ["read", "create"].includes(action.kind) || (id !== undefined && revision !== undefined),
           "Send id and revision next to action, not inside it. Read the goal for the current values.",
         );
         const reply =
@@ -65,16 +65,10 @@ function tool(goals: Goals, agentId: string, mode: GoalMode, nonce: string, sett
         requireGoal(reply.mode === mode, "Reopen the session after changing the mode.");
         const g = reply.goal;
         const full = action.kind === "read";
-        const creating = action.kind === "create" || action.kind === "propose";
+        const creating = action.kind === "create";
         const result = {
           mode: reply.mode,
-          instructions: toolInstructions(
-            goals.proposalOnly(agentId) ? { ...reply, mode: "manual" } : reply,
-            action.kind,
-            linked,
-            id,
-            revision,
-          ),
+          instructions: toolInstructions(reply, action.kind, linked, id, revision),
           whileWaiting:
             g?.question && !g.stale && (g.state === "active" || g.state === "blocked")
               ? decision((await settings()).decisionMode ?? "independent", g)
@@ -209,7 +203,6 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
               const row = {
                 goals: goal ? [goal] : [],
                 c4Available: event.board.c4Available,
-                suggestion: goals.suggestion(agentId),
                 result: goal ? goals.result(goal.id) : undefined,
               };
               if (!isDeepStrictEqual(row, last)) {
@@ -252,20 +245,19 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
     }
     const passive = request.reason === "import" || request.tools.some((t) => goalToolNames.has(t.name));
     cancel(request.agentId);
-    const nonce = goals.opened(request.agentId, passive, settings);
+    const nonce = goals.opened(request.agentId, passive);
     const mode = goals.mode(request.agentId, settings);
-    if (mode === "off" || mode === "monitor") return;
-    if (host && request.reason === "resume" && request.purpose === "interactive" && (mode === "smart" || mode === "always")) {
+    if (mode === "off" || goals.readOnly(request.agentId)) return;
+    if (host && request.reason === "resume" && request.purpose === "interactive") {
       const start = await goals.recoverUnsent(request, target, nonce, mode).catch(() => undefined);
       if (start && !closed && goals.queuedStart(request.agentId) === start) schedule(host, request.agentId, true, start);
     }
     return {
       tool: tool(goals, request.agentId, mode, nonce, deps.settings, target !== null),
-      prompt: openingPrompt(mode),
+      prompt: openingPrompt,
     };
   }
   function ended(p: Paseo, id: string, success: boolean) {
-    goals.endSuggestion(id);
     if (!success) goals.interrupt(id);
     schedule(p, id, success);
   }
@@ -279,7 +271,7 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
       void deps
         .settings()
         .then(async (settings) => {
-          if (closed || settings.goalMode === "off" || settings.goalMode === "monitor") return;
+          if (closed || settings.goalMode === "off") return;
           await goals.init();
           if (closed || signal.aborted || !goals.hasAgent(id)) return;
           const start = goals.queuedStart(id);

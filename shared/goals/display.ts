@@ -1,7 +1,7 @@
 import type { GoalSummary } from "./model.ts";
 
 const labels: Record<GoalSummary["state"], string> = {
-  draft: "Proposed",
+  draft: "Draft",
   active: "Active",
   pending: "Change pending",
   paused: "Paused",

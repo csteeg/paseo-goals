@@ -117,9 +117,9 @@ test("scope comparisons show removed requirements and distinguish duplicate crit
   ]);
 });
 
-test("Creating or proposing after a released goal never targets its saved revision", () => {
+test("Creating after a released goal never targets its saved revision", () => {
   const previous = { ...first, state: "stopped" as const, native: false, revision: 7 };
-  for (const kind of ["create", "propose", "suggest", "mode"] as const) assert.deepEqual(changeTarget(previous, kind), { revision: 0 });
+  for (const kind of ["create", "mode"] as const) assert.deepEqual(changeTarget(previous, kind), { revision: 0 });
   assert.deepEqual(changeTarget(previous, "delete"), { id: previous.id, revision: 7 });
   assert.deepEqual(changeTarget(first, "revise"), { id: first.id, revision: first.revision });
 });
@@ -130,14 +130,14 @@ test("Scope changes are only available for drafts, active goals and goals in rev
     assert.equal(canRevise({ ...first, state }), false);
 });
 
-test("monitor cannot write and control actions respect native capability, state and stale stories", () => {
+test("a read-only chat cannot write and control actions respect native capability, state and stale stories", () => {
   const unavailable = goalControls(first, true, false);
   assert.equal(unavailable.pause, false);
   assert.equal(unavailable.verify, true);
   assert.equal(goalControls({ ...first, native: false }, true, false).pause, true);
   for (const state of ["pending", "conflict", "draft", "active", "review", "paused", "verified"] as const) {
-    const monitor = goalControls({ ...first, state }, false, true);
-    assert.ok(!monitor.remove && !monitor.pause && !monitor.resume && !monitor.start && !monitor.verify && !monitor.mutable);
+    const locked = goalControls({ ...first, state }, false, true);
+    assert.ok(!locked.remove && !locked.pause && !locked.resume && !locked.start && !locked.verify && !locked.mutable);
   }
   for (const state of ["pending", "conflict", "draft"] as const) {
     const stale = goalControls({ ...first, state, stale: true }, true, false);

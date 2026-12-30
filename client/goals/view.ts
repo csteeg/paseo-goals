@@ -43,7 +43,7 @@ export function actionPoint(goal: GoalSummary) {
   if (goalQuestion(goal)) return { label: "Needs input", kind: "question" } as const;
   if (goal.state === "blocked" || goal.state === "limited") return { label: goalStateLabel(goal), kind: "blocked" } as const;
   if (goal.state === "review") return { label: "Needs review", kind: "review" } as const;
-  if (goal.state === "draft") return { label: "Review proposal", kind: "review" } as const;
+  if (goal.state === "draft") return { label: "Review draft", kind: "review" } as const;
   return null;
 }
 
@@ -103,7 +103,7 @@ export function released(goal: GoalSummary) {
 }
 
 export function changeTarget(goal: GoalSummary | null | undefined, kind: GoalAction["kind"]) {
-  if (!goal || kind === "create" || kind === "propose" || kind === "suggest" || kind === "mode") return { revision: 0 };
+  if (!goal || kind === "create" || kind === "mode") return { revision: 0 };
   return { id: goal.id, revision: goal.revision };
 }
 
@@ -137,7 +137,7 @@ export function goalControls(goal: GoalSummary, writable: boolean, nativeAvailab
       : final
         ? "Delete history"
         : draft
-          ? "Dismiss proposal"
+          ? "Dismiss draft"
           : conflict
             ? "Unlink locally"
             : "Stop",
@@ -148,7 +148,7 @@ export function goalControls(goal: GoalSummary, writable: boolean, nativeAvailab
         : conflict
           ? "Unlink this goal locally? The agent may keep running at the provider."
           : draft
-            ? "Dismiss this proposal?"
+            ? "Dismiss this draft?"
             : pending
               ? "Cancel the pending change and stop the goal? Paseo Goals can only cancel a change before it is sent."
               : goal.native

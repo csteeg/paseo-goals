@@ -281,9 +281,9 @@ test("G11/12: ambiguous id and mismatched metadata refuse a target, first owner 
   assert.equal(restored.planOwner(7, "a", { ...first.story, project: "Other" }), false);
   assert.equal((await f.refresh()).stale, true);
 });
-test("G08/10: monitor and conflicts cannot inject, stale tools cannot change or approve goals", async (t) => {
+test("G08/10: Off and conflicts cannot inject, stale tools cannot change or approve goals", async (t) => {
   const f = await fixture(t);
-  for (const mode of ["monitor", "manual", "suggest", "off"] as const) assert.equal(agentAllowed(mode, "create"), false);
+  assert.equal(agentAllowed("off", "create"), false);
   assert.equal(eligible({}, { "c4.studioJob": "x" }), false);
   assert.equal(eligible({ "c4-action": "autofix" }, {}), false);
   assert.ok(eligible({ "c4-action": "start-dev", "c4-target": "AB#7" }, {}));
@@ -341,10 +341,10 @@ test("G08: actual tool schemas, direct calls, session identity and reopening", a
     tools: [],
   } as unknown as PluginSessionOpenRequest;
   const ctx = { agent: { ...f.agent, id: "a" }, paseo: f.p, signal: new AbortController().signal } as unknown as AgentToolContext;
-  for (const mode of ["off", "monitor", "manual", "suggest", "always", "smart"] as const) {
+  for (const mode of ["off", "smart"] as const) {
     Object.assign(f.settings, { goalMode: mode });
     const result = await module.opening(request, true);
-    if (mode === "off" || mode === "monitor") {
+    if (mode === "off") {
       assert.equal(result, undefined);
       continue;
     }
@@ -365,21 +365,19 @@ test("G08: actual tool schemas, direct calls, session identity and reopening", a
     const read = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
     assert.ok(!read.isError, read.text);
     const help = JSON.parse(read.text!).instructions;
-    assert.match(help, mode === "smart" || mode === "always" ? /kind:"create"/ : /kind:"propose"/);
+    assert.match(help, /kind:"create"/);
     assert.match(help, /C4 supplies/);
     assert.doesNotMatch(help, /evidenceBatch/);
-    assert.ok(!tool.input.safeParse({ action: { kind: "propose", scope } }).success);
     assert.ok(!tool.input.safeParse({ action: { kind: "revise", scope } }).success);
     assert.ok(tool.input.safeParse({ action: { kind: "revise", scope, reason: "New requirement" } }).success);
     assert.ok(!tool.input.safeParse({ action: { kind: "answer", answer: "yes" } }).success);
     assert.ok(tool.input.safeParse({ action: { kind: "step", step: "Choose", question: "Format?", choices: ["PDF", "HTML"] } }).success);
-    assert.equal(tool.input.safeParse({ action: start }).success, mode === "smart" || mode === "always");
-    assert.ok(tool.input.safeParse({ action: { ...start, kind: "propose" } }).success);
+    assert.ok(tool.input.safeParse({ action: start }).success);
+    assert.ok(!tool.input.safeParse({ action: { ...start, kind: "propose" } }).success);
     for (const kind of ["delete", "resume", "confirm", "stop", "start", "mode", "acceptSource"]) {
       assert.ok(!tool.input.safeParse({ action: { kind, criterionId: "fake", note: "yes", mode: "smart" } }).success);
     }
     assert.equal((await tool.execute({ action: start, revision: 0 }, { ...ctx, agent: { ...ctx.agent, id: "b" } })).isError, true);
-    if (mode === "suggest") assert.equal((await tool.execute({ action: start, revision: 0 }, ctx)).isError, true);
   }
   const active = (await module.opening(request, true))!.tool;
   const input = active.input.parse({ action: start });
@@ -614,7 +612,7 @@ test("Claude never replays an unconfirmed start. A later matching observation co
   assert.equal(f.sent.length, 1);
 });
 
-test("Expired unsent Claude requests cannot launch later and recover as retryable proposals", async (t) => {
+test("Expired unsent Claude requests cannot launch later and recover as retryable drafts", async (t) => {
   const f = await fixture(t, "claude");
   f.n.busy = true;
   await f.apply(start);
@@ -710,16 +708,26 @@ test("The chat names only native draft actions that the panel can display", asyn
   const tool = opening!.tool;
   const ctx = { agent: { ...f.agent, id: "a" }, paseo: f.p, signal: new AbortController().signal } as unknown as AgentToolContext;
   f.n.state = "unknown";
-  const draft = await tool.execute(tool.input.parse({ action: { ...start, kind: "propose" } }), ctx);
+  await tool.execute(tool.input.parse({ action: start }), ctx);
+  await engine.goals.failStart("a", engine.goals.queuedStart("a")!);
+  const draft = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
   assert.match(JSON.parse(draft.text!).instructions, /Start when idle/);
   await engine.goals.afterTurn(f.p, "a", true);
   assert.equal(JSON.parse(draft.text!).goal.state, "draft");
   f.n.state = "none";
   const next = await tool.execute(tool.input.parse({ action: { kind: "read" } }), ctx);
-  assert.match(JSON.parse(next.text!).instructions, /Start proposed goal/);
+  assert.match(JSON.parse(next.text!).instructions, /Retry native start/);
   assert.doesNotMatch(JSON.parse(next.text!).instructions, /Check native status/);
   assert.equal(f.sent.length, 0);
 });
+
+/** A draft whose start was refused for good, so no command was sent. */
+async function refused(f: Awaited<ReturnType<typeof fixture>>) {
+  Object.assign(f.n, { state: "unknown", retryable: false });
+  const draft = await f.apply(start);
+  delete f.n.retryable;
+  return draft;
+}
 
 async function idleFixture(t: TestContext, provider = "claude") {
   const f = await fixture(t, provider);
@@ -760,8 +768,12 @@ test("An idle panel start checks automatically without a turn hook, including a 
     if (++checks === 1) throw new NativeNotReady();
     return send(...args);
   };
+  const draft = await refused(f);
   f.n.state = "unknown";
-  const proposal = await f.change({ agentId: "a", requestId: "draft", revision: 0, action: { ...start, kind: "propose" } }, { paseo: f.p });
+  const proposal = await f.change(
+    { agentId: "a", requestId: "look", revision: draft.revision, id: draft.id, action: { kind: "verify" } },
+    { paseo: f.p },
+  );
   assert.equal(proposal.nativeCanQueue, true);
   assert.equal(f.engine.goals.queuedStart("a"), undefined);
   const waiting = f.active();
@@ -779,7 +791,8 @@ test("An idle panel start checks automatically without a turn hook, including a 
 test("An interactive resume recovers only recent, unchanged first starts refused before dispatch", async (t) => {
   for (const reason of ["old", "interrupted", "edited", "other thread", "recover"]) {
     const f = await idleFixture(t);
-    const draft = await f.apply({ ...start, kind: "propose" });
+    const draft = await refused(f);
+    f.n.state = "none";
     const path = join(f.deps.folder, "goals-v1", draft.id + ".json");
     const saved = JSON.parse(await readFile(path, "utf8"));
     saved.nativeStart = "failed";

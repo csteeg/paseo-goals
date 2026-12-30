@@ -7,7 +7,13 @@ export const preferences = defineSettings({
   version: 1,
   schema: z.object({
     decisionMode: decisionMode.default("independent"),
-    goalMode: goalMode.default("smart"),
+    // Removed modes: Monitor only watched, so it is Off. The others created goals, so they are Smart.
+    goalMode: z
+      .preprocess(
+        (saved) => (saved === "monitor" ? "off" : saved === "manual" || saved === "suggest" || saved === "always" ? "smart" : saved),
+        goalMode,
+      )
+      .default("smart"),
   }),
 });
 export type Preferences = z.output<typeof preferences.schema>;

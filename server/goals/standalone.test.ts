@@ -129,13 +129,14 @@ test("Session lookups retain history and request receipts across updates, reload
 test("Legacy switches are ignored while explicit host preferences survive upgrades", () => {
   const legacy = { c4: false, goalStandaloneDisabled: false };
   assert.deepEqual(preferences.schema.parse(legacy), { decisionMode: "independent", goalMode: "smart" });
-  for (const goalMode of ["off", "monitor", "manual", "suggest", "smart", "always"]) {
-    const saved = { goalMode, verification: "strict", autoRepair: true, repairBudget: 3 };
-    assert.deepEqual(preferences.schema.parse({ ...legacy, ...saved }), { goalMode, decisionMode: "independent" });
+  const modes = { off: "off", monitor: "off", manual: "smart", suggest: "smart", smart: "smart", always: "smart" };
+  for (const [saved, goalMode] of Object.entries(modes)) {
+    const old = { goalMode: saved, verification: "strict", autoRepair: true, repairBudget: 3, stallMinutes: 15 };
+    assert.deepEqual(preferences.schema.parse({ ...legacy, ...old }), { goalMode, decisionMode: "independent" });
   }
 });
 
-test("Hook excludes delegated sessions and imported history and respects monitor and defaults to Smart", async (t) => {
+test("Hook excludes delegated sessions and imported history and respects Off and defaults to Smart", async (t) => {
   const f = await setup(t);
   const engine = registerGoals({ addHook: () => {}, handle: () => {} } as unknown as PluginServerContext, f.deps);
   t.after(engine.stop);
@@ -147,7 +148,7 @@ test("Hook excludes delegated sessions and imported history and respects monitor
     reason: "resume",
     tools: [],
   } as unknown as PluginSessionOpenRequest;
-  f.prefs.goalMode = "monitor";
+  f.prefs.goalMode = "off";
   assert.equal(await engine.opening(q, true), undefined);
   Object.assign(f.prefs, preferences.schema.parse({}));
   assert.equal(f.prefs.goalMode, "smart");
@@ -194,7 +195,7 @@ test("Tool enforces scope, session, mode, evidence authority and duplicate reque
       via,
     ),
   );
-  f.prefs.goalMode = "monitor";
+  f.prefs.goalMode = "off";
   await assert.rejects(f.goals.change(f.host, request, via));
   f.prefs.goalMode = "smart";
   f.agent.labels["goals-managed"] = "true";
@@ -376,7 +377,7 @@ test("Changed, foreign and read-only questions cannot be answered. Uncertain del
   await assert.rejects(f.goals.change(f.host, { ...req, revision: old.revision }));
   await assert.rejects(f.goals.change(f.host, req));
   held = false;
-  f.prefs.goalMode = "monitor";
+  f.prefs.goalMode = "off";
   await assert.rejects(f.goals.change(f.host, req));
   f.prefs.goalMode = "smart";
   f.native.threadId = "replacement";
@@ -720,84 +721,4 @@ test("file links only resolve reported files in the original workspace and reche
     await symlink("private.md", path);
     await assert.rejects(file());
   }
-});
-
-test("Suggest with AI uses one turn in this chat and even a create becomes an editable draft", async (t) => {
-  const { f, engine, send, tool } = await interactiveTool(t);
-  const sent: string[] = [];
-  Object.assign(f.host.agents, {
-    ref: () => ({
-      refresh: async () => ({ agent: f.agent }),
-      queue: { list: async () => ({ held: false, items: [] }) },
-      send: async (text: string, options: { activeTurnBehavior: string }) => {
-        assert.equal(options.activeTurnBehavior, "queue");
-        sent.push(text);
-      },
-    }),
-  });
-  const request = { agentId: "test", requestId: "suggestion1", revision: 0, action: { kind: "suggest" as const } };
-  assert.equal(tool.input.safeParse(request).success, false);
-  await Promise.all([engine.goals.change(f.host, request), engine.goals.change(f.host, request)]);
-  assert.equal(engine.goals.suggestion("test"), "waiting");
-  await assert.rejects(engine.goals.change(f.host, { ...request, requestId: "second" }), /turn/);
-  assert.equal(sent.length, 1);
-  assert.match(sent[0]!, /action.kind=propose/);
-  assert.match(sent[0]!, /agreed plan/);
-  assert.match((await send({ kind: "read" })).instructions, /kind:"propose"/);
-  const draft = await send(start);
-  assert.equal(draft.goal.state, "draft");
-  assert.equal(draft.goal.nativeActive, false);
-  assert.match(draft.instructions, /Start proposed goal/);
-  assert.equal(engine.goals.queuedStart("test"), undefined);
-  engine.ended(f.host, "test", true);
-  assert.equal(engine.goals.suggestion("test"), undefined);
-  await assert.rejects(engine.goals.change(f.host, { ...request, requestId: "third" }), /existing goal/);
-  const active = await engine.goals.change(f.host, {
-    ...request,
-    id: draft.goal.id,
-    revision: draft.goal.revision,
-    requestId: "explicit",
-    action: { kind: "start" },
-  });
-  assert.equal(active.goal?.state, "active");
-  assert.equal(sent.length, 1);
-});
-
-test("AI suggestions respect session mode, ownership, idle state and ambiguous delivery", async (t) => {
-  const { f, engine } = await interactiveTool(t);
-  const request = { agentId: "test", requestId: "req", revision: 0, action: { kind: "suggest" as const } };
-  const ask = () => engine.goals.change(f.host, request);
-  let held = true,
-    attempts = 0;
-  Object.assign(f.host.agents, {
-    ref: () => ({
-      refresh: async () => ({ agent: f.agent }),
-      queue: { list: async () => ({ held, items: [] }) },
-      send: async () => {
-        attempts++;
-        throw Error("private provider failure");
-      },
-    }),
-  });
-  f.prefs.goalMode = "monitor";
-  await assert.rejects(ask(), /mode/);
-  f.prefs.goalMode = "suggest";
-  await assert.rejects(ask(), /Reopen/);
-  f.prefs.goalMode = "smart";
-  f.native.busy = true;
-  await assert.rejects(ask(), /turn/);
-  f.native.busy = false;
-  await assert.rejects(ask(), /queue/);
-  held = false;
-  assert.equal(attempts, 0);
-  await ask();
-  await ask();
-  assert.equal(attempts, 1);
-  assert.equal(engine.goals.suggestion("test"), "uncertain");
-  engine.ended(f.host, "test", false);
-  assert.equal(engine.goals.suggestion("test"), "empty");
-  engine.close("test");
-  assert.equal(engine.goals.suggestion("test"), undefined);
-  await assert.rejects(ask());
-  assert.equal(attempts, 1);
 });

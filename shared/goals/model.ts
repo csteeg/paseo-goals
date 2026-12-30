@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const goalMode = z.enum(["off", "monitor", "manual", "suggest", "smart", "always"]);
+export const goalMode = z.enum(["off", "smart"]);
 export type GoalMode = z.infer<typeof goalMode>;
 const text = (size: number) => z.string().trim().min(1).max(size);
 export const storyKey = z.object({ organization: text(50), project: text(200), id: z.number().int().positive() });
@@ -93,7 +93,7 @@ export type GoalDetail = z.infer<typeof goalDetail>;
 const evidenceItem = z.object({ criterionId: text(80), note: text(600) });
 export const evidenceBatch = z.object({ kind: z.literal("evidenceBatch"), items: z.array(evidenceItem.strict()).min(1).max(81) });
 export const goalAction = z.discriminatedUnion("kind", [
-  z.object({ kind: z.enum(["create", "propose"]), scope: goalScope, original: text(2000) }),
+  z.object({ kind: z.literal("create"), scope: goalScope, original: text(2000) }),
   z.object({ kind: z.literal("revise"), scope: goalScope, reason: text(300) }),
   z.object({
     kind: z.literal("step"),
@@ -109,7 +109,6 @@ export const goalAction = z.discriminatedUnion("kind", [
   evidenceBatch,
   z.object({ kind: z.literal("answer"), answer: text(600) }),
   z.object({ kind: z.literal("mode"), mode: goalMode.nullable() }),
-  z.object({ kind: z.literal("suggest") }),
   z.object({
     kind: z.enum(["start", "pause", "resume", "stop", "verify", "finish", "acceptSource", "delete", "acceptRevision", "dismissRevision"]),
   }),

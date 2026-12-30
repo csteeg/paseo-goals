@@ -32,7 +32,6 @@ export const goalsWatch = defineSubscription({
   event: z.object({
     goals: z.array(liveGoal),
     result: resultCard.optional(),
-    suggestion: z.enum(["waiting", "empty", "uncertain"]).optional(),
     c4Available: z.boolean().optional(),
   }),
 });

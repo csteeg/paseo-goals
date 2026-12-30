@@ -382,9 +382,9 @@ test("Tool reads verify session identity without repeated provider I/O", async (
   const via = { nonce: goals.opened(agentId, false), mode: "smart" as const };
   const get = t.mock.method(api.config, "get");
   const scope = { title: "Demo", objective: "Demo", criteria: ["Done"], constraints: "", requiresCode: false, checkPr: false };
-  await goals.change(api, { agentId, revision: 0, requestId: "draft", action: { kind: "propose", scope, original: "Demo" } }, via);
+  await goals.change(api, { agentId, revision: 0, requestId: "draft", action: { kind: "create", scope, original: "Demo" } }, via);
   assert.equal(get.mock.callCount(), 1);
-  assert.equal((await goals.read(api, agentId, undefined, via)).goal?.state, "draft");
+  assert.equal((await goals.read(api, agentId, undefined, via)).goal?.state, "pending");
   assert.equal(get.mock.callCount(), 2);
   host.agent.runtimeInfo.sessionId = marker;
   await assert.rejects(goals.read(api, agentId, undefined, via));

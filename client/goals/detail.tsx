@@ -27,7 +27,7 @@ const actor = { user: "User", agent: "Agent", provider: "Provider" };
 const removeIcons: Record<ReturnType<typeof goalControls>["removeLabel"], string> = {
   "Clear native goal": "Eraser",
   "Delete history": "Trash2",
-  "Dismiss proposal": "X",
+  "Dismiss draft": "X",
   "Unlink locally": "Unlink",
   Stop: "Square",
 };
@@ -260,7 +260,7 @@ function RecordView({
             {!goal.total
               ? "Choose Revise to add a testable criterion."
               : !data.writable
-                ? "Switch to an active mode to edit this goal."
+                ? "Switch Goals to Smart to edit this goal."
                 : data.nativeCanQueue && actions.start
                   ? "Paseo can check automatically and start when this chat is free."
                   : statusCheck
@@ -275,7 +275,7 @@ function RecordView({
             {statusCheck}
             {actions.start &&
               command(
-                data.nativeCanQueue ? "Start when idle" : goal.nativeStart === "failed" ? "Retry native start" : "Start proposed goal",
+                data.nativeCanQueue ? "Start when idle" : goal.nativeStart === "failed" ? "Retry native start" : "Start goal",
                 "Play",
                 { kind: "start" },
                 true,
@@ -458,7 +458,7 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
   const [editor, setEditor] = useState<"new" | Detail | null>(null);
   const data = details.data;
   const goal = data?.goal;
-  const { goals, suggestion } = useGoalFeed(hostId, agentId);
+  const goals = useGoalFeed(hostId, agentId).goals;
   const live = id ? goals.find((g) => g.id === id) : forAgent(goals, agentId);
   const refresh = details.refetch;
   useEffect(() => {
@@ -498,7 +498,6 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
     }
   };
   const newAllowed = data.writable && !id && (!goal || released(goal));
-  const waiting = suggestion === "waiting";
   const checkNative =
     data.nativeRequired && !data.nativeAvailable && !data.nativeCanQueue && (!goal || goal.state === "draft" || newAllowed);
   const draftCheck = checkNative && goal?.state === "draft" && !goal.stale && !goal.incoming && !goal.pendingScope;
@@ -573,27 +572,8 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
         </Text>
       )}
       {!form && newAllowed && (
-        <View style={{ gap: 8 }}>
-          <View style={row}>
-            <Action
-              c={c}
-              label={waiting ? "Asking agent…" : "Suggest with AI"}
-              icon="Sparkles"
-              primary
-              disabled={controls.busy || waiting}
-              onPress={() => void submit({ kind: "suggest" })}
-            />
-            <Action c={c} label="New goal" icon="Plus" disabled={controls.busy || waiting} onPress={() => setEditor("new")} />
-          </View>
-          <Text style={{ color: c.foregroundMuted, fontSize: 13, lineHeight: 18 }} accessibilityLiveRegion="polite">
-            {waiting
-              ? "Waiting for this chat’s agent to propose a goal."
-              : suggestion === "empty"
-                ? "No draft was saved. Check the agent’s reply in this chat."
-                : suggestion === "uncertain"
-                  ? "Delivery is uncertain. Check the chat before asking again."
-                  : "Ask this chat’s agent for an editable draft. Uses one chat turn. You decide when to start."}
-          </Text>
+        <View style={row}>
+          <Action c={c} label="New goal" icon="Plus" primary disabled={controls.busy} onPress={() => setEditor("new")} />
         </View>
       )}
       {!form && checkNative && !draftCheck && data.writable && (
@@ -617,13 +597,13 @@ export function GoalPanel({ c, hostId, agentId, id, close, openAgent, openWorksp
           />
         </View>
       )}
-      {!form && !id && mode !== "monitor" && (
+      {!form && !id && (
         <View style={{ borderTopWidth: 1, borderTopColor: c.border, paddingTop: 6 }}>
           <ModePicker
             c={c}
             host={mode}
             value={data.override ?? null}
-            disabled={controls.busy || waiting}
+            disabled={controls.busy}
             onChange={(mode) => void submit({ kind: "mode", mode })}
           />
         </View>

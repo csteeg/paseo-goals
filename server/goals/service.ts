@@ -6,9 +6,8 @@ import type { z } from "zod";
 import { goalDetail, sameStory, type StoryKey, type GoalMode } from "../../shared/goals/model.ts";
 import type { goalChange, GoalResponse } from "../../shared/rpc/goals.ts";
 import { goalCheckout } from "../system.ts";
-import { agentAllowed, effectiveMode, eligible, sensitive, targetOf } from "./policy.ts";
+import { agentAllowed, eligible, sensitive, targetOf } from "./policy.ts";
 import { bounded, changeNative, NativeNotReady, nativeIdentity, readNative, type NativeSnapshot } from "./provider.ts";
-import { suggestionPrompt } from "./instructions.ts";
 import { GoalRepository } from "./repository.ts";
 import {
   archiveScope,
@@ -53,7 +52,6 @@ export function reason(error: unknown) {
 const nativeProvider = (n: NativeSnapshot) => n.provider === "codex" || n.provider === "claude";
 const canWaitForNative = (n: NativeSnapshot) =>
   nativeProvider(n) && !!n.threadId && n.retryable !== false && n.state === "unknown" && !n.id && !n.objective;
-const enabled = (mode: GoalMode) => mode !== "off" && mode !== "monitor";
 export class Goals {
   private readonly deps: GoalDeps;
   private readonly repo: GoalRepository;
@@ -62,8 +60,7 @@ export class Goals {
   private readonly children = new Set<string>();
   private readonly listeners = new Set<(story: boolean) => void>();
   private readonly pendingGeneration = new Map<string, string>();
-  private readonly sessions = new Map<string, { nonce: string; mode?: GoalMode }>();
-  private readonly suggestions = new Map<string, { requestId: string; status: "waiting" | "empty" | "uncertain" | "done" }>();
+  private readonly sessions = new Map<string, string>();
   private stopped = false;
   constructor(deps: GoalDeps) {
     this.deps = deps;
@@ -73,7 +70,6 @@ export class Goals {
     this.stopped = true;
     this.listeners.clear();
     this.sessions.clear();
-    this.suggestions.clear();
   }
   notify(story = false) {
     for (const f of this.listeners) f(story);
@@ -93,32 +89,36 @@ export class Goals {
   remember(id: string, child: boolean) {
     if (child) this.children.add(id);
   }
-  opened(id: string, passive: boolean, settings?: Preferences) {
+  opened(id: string, passive: boolean) {
     this.pendingGeneration.delete(id);
     if (passive) this.passive.add(id);
     else this.passive.delete(id);
     const nonce = crypto.randomUUID();
-    this.sessions.set(id, { nonce, mode: settings ? this.mode(id, settings) : undefined });
+    this.sessions.set(id, nonce);
     return nonce;
   }
   closed(id: string) {
     this.passive.add(id);
     this.sessions.delete(id);
-    this.suggestions.delete(id);
     this.pendingGeneration.delete(id);
     this.overrides.delete(id);
   }
-  mode(id: string, s: Preferences) {
-    return effectiveMode(s, this.overrides.get(id), this.passive.has(id) || this.children.has(id));
+  mode(id: string, s: Preferences): GoalMode {
+    return s.goalMode === "off" ? "off" : (this.overrides.get(id) ?? s.goalMode);
+  }
+  /** Another goal tool, an imported or a delegated chat: the panel only shows what is saved. */
+  readOnly(id: string) {
+    return this.passive.has(id) || this.children.has(id);
   }
   private async check(id: string, mode: GoalMode, nonce?: string) {
     const settings = await this.deps.settings();
     return (
-      enabled(mode) &&
+      mode === "smart" &&
       this.mode(id, settings) === mode &&
+      !this.readOnly(id) &&
       (await this.deps.owned()) &&
       !this.stopped &&
-      (!nonce || nonce === this.sessions.get(id)?.nonce)
+      (!nonce || nonce === this.sessions.get(id))
     );
   }
   result(id: string) {
@@ -156,7 +156,7 @@ export class Goals {
     session: { agentId: string; provider: string; workspaceId: string | null },
     target: number | null,
     nonce: string,
-    mode: "smart" | "always",
+    mode: "smart",
   ) {
     const { agentId } = session;
     return this.repo.run(agentId, async () => {
@@ -335,14 +335,15 @@ export class Goals {
     }
     if (g?.state === "draft" && nativeProvider(n) && occupied(n))
       message = "A native goal already exists. Review it in the original chat before starting this draft.";
-    if (mode === "monitor") message = message || "Read-only mode. Check the host settings and session.";
+    const writes = mode === "smart" && !this.readOnly(agentId);
+    if (!writes) message = message || "Read-only. Check the host settings and session.";
     return {
       goal: detail,
       linked,
       override: this.overrides.get(agentId) ?? null,
       mode,
       message,
-      writable: write && enabled(mode) && (!!g || !this.repo.incomplete),
+      writable: write && writes && (!!g || !this.repo.incomplete),
       nativeRequired: nativeProvider(n),
       nativeCanQueue: canWaitForNative(n),
       nativeAvailable:
@@ -381,7 +382,7 @@ export class Goals {
         };
       const saved = this.find(agentId, id);
       if (via) await this.authorizeTool(p, agentId, via, saved);
-      const writable = enabled(mode) && (await this.deps.owned());
+      const writable = !this.readOnly(agentId) && (await this.deps.owned());
       const { n, cwd, target } = await this.context(p, agentId);
       if (!saved) {
         if (via) await this.authorizeTool(p, agentId, via);
@@ -423,74 +424,16 @@ export class Goals {
       return this.reply(g, mode, n, writable, agentId);
     });
   }
-  suggestion(id: string) {
-    const status = this.suggestions.get(id)?.status;
-    return status === "done" ? undefined : status;
-  }
-  proposalOnly(id: string) {
-    const status = this.suggestion(id);
-    return status === "waiting" || status === "uncertain";
-  }
-  endSuggestion(id: string) {
-    const request = this.suggestions.get(id);
-    if (!request || (request.status !== "waiting" && request.status !== "uncertain")) return;
-    const goal = this.find(id);
-    request.status = goal && !terminal(goal) ? "done" : "empty";
-    this.notify();
-  }
-  private async suggest(p: Paseo, agentId: string, requestId: string, mode: GoalMode) {
-    const session = this.sessions.get(agentId);
-    requireGoal(session && session.mode === mode, "Reopen this chat to load the Goals tool for the selected mode.");
-    const goal = this.find(agentId);
-    const previous = this.suggestions.get(agentId);
-    const { n, target } = await this.context(p, agentId);
-    if (goal)
-      requireGoal(
-        matchesBinding(goal, n) &&
-          (goal.target === undefined || goal.target === target) &&
-          (!goal.story || same(goal.story, this.deps.sources?.resolve(target))),
-        "Open the original chat to review the last goal.",
-      );
-    if (previous?.requestId === requestId) return this.reply(goal, mode, n, true, agentId, target !== null);
-    requireGoal(!this.repo.incomplete && (!goal || (terminal(goal) && !goal.native)) && !occupied(n), "Review the existing goal first.");
-    requireGoal(!n.busy && previous?.status !== "waiting", "Wait for the current turn to finish.");
-    const ref = p.agents.ref(agentId);
-    const queue = await bounded(ref.queue.list({ timeout: 3000 }));
-    requireGoal(!queue.held && !queue.items.length, "Wait for the session queue to clear.");
-    const current = await this.context(p, agentId);
-    requireGoal(
-      !current.n.busy &&
-        !occupied(current.n) &&
-        current.n.threadId === n.threadId &&
-        current.n.provider === n.provider &&
-        current.n.workspaceId === n.workspaceId &&
-        current.target === target &&
-        (await this.check(agentId, mode, session.nonce)),
-      "The session changed. Reopen this chat.",
-    );
-    const request: { requestId: string; status: "waiting" | "uncertain" } = { requestId, status: "waiting" };
-    this.suggestions.set(agentId, request);
-    this.notify();
-    try {
-      await bounded(ref.send(suggestionPrompt, { messageId: crypto.randomUUID(), activeTurnBehavior: "queue" }));
-    } catch {
-      request.status = "uncertain";
-      this.notify();
-    }
-    return this.reply(goal, mode, n, true, agentId, target !== null);
-  }
   async change(p: Paseo, request: Change, via?: { nonce: string; mode: GoalMode }): Promise<GoalResponse> {
     const { agentId, id, revision, requestId } = request;
     return this.repo.run(agentId, async () => {
       const settings = await this.deps.settings();
       const mode = this.mode(agentId, settings);
-      const proposalOnly = via && this.proposalOnly(agentId);
-      const a = proposalOnly && request.action.kind === "create" ? { ...request.action, kind: "propose" as const } : request.action;
-      requireGoal(!proposalOnly || a.kind === "propose", "This turn may only propose a goal.");
+      const a = request.action;
       requireGoal(!sensitive(a), "Remove secrets and credentials from the input.");
       if (!via && a.kind === "mode") {
         await this.context(p, agentId);
-        requireGoal(enabled(settings.goalMode) && (await this.deps.owned()) && !this.passive.has(agentId));
+        requireGoal(settings.goalMode === "smart" && (await this.deps.owned()) && !this.passive.has(agentId));
         if (a.mode) this.overrides.set(agentId, a.mode);
         else this.overrides.delete(agentId);
         this.pendingGeneration.delete(agentId);
@@ -507,10 +450,6 @@ export class Goals {
         (await this.check(agentId, mode, via?.nonce)) && (!via || (via.mode === mode && agentAllowed(mode, a.kind))),
         "The current mode does not allow this action.",
       );
-      if (a.kind === "suggest") {
-        requireGoal(!via && !id && revision === 0);
-        return this.suggest(p, agentId, requestId, mode);
-      }
       const { n, cwd, target } = await this.context(p, agentId);
       if ("scope" in a && a.scope.checkPr)
         requireGoal(target !== null && this.deps.sources?.resolve(target), "No PR source is available on this host.");
@@ -521,10 +460,10 @@ export class Goals {
         if (via) await this.authorizeTool(p, agentId, via, duplicate);
         return this.reply(duplicate, mode, n, true, agentId);
       }
-      const creating = a.kind === "create" || a.kind === "propose";
+      const creating = a.kind === "create";
       const before = this.find(agentId, id);
       let g: SavedGoal;
-      if (a.kind === "create" || a.kind === "propose") {
+      if (a.kind === "create") {
         requireGoal(!this.repo.incomplete, "Damaged goal record. Check goals-v1 and restart the plugin.");
         const current = this.find(agentId);
         requireGoal(!id && revision === 0 && (!current || terminal(current)), "This session already has an open goal.");
@@ -575,7 +514,7 @@ export class Goals {
           "Review the requirements and add at least one criterion first.",
         );
         requireGoal(!occupied(n));
-        // A start request can wait for a positive empty snapshot. A proposal never enters this queue.
+        // A start request can wait for a positive empty snapshot.
         if (canNative || canWaitForNative(n)) {
           g.native = true;
           queue(g, { kind: "create", objective: nativeObjective(g) });

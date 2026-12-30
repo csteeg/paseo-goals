@@ -11,7 +11,7 @@ export default function activate(server: PluginServerContext) {
   const lock = singleWriter(folder);
   const enabled = async () => {
     const s = await settings.read();
-    return s.status === "ready" && s.values.goalMode !== "off" && s.values.goalMode !== "monitor" && (await lock.owned());
+    return s.status === "ready" && s.values.goalMode === "smart" && (await lock.owned());
   };
   const module = registerGoals(server, {
     sources: c4Sources(enabled),

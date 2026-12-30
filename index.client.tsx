@@ -135,7 +135,7 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
   const current = goals.find((g) => g.id === selected);
   const actions = boardActions(goals);
   const pr = usePrData();
-  const tracked = settings.status === "ready" && settings.values.goalMode !== "monitor" && !pr?.problem;
+  const tracked = settings.status === "ready" && !pr?.problem;
   const blockedPrs = tracked ? (pr?.goals.filter((g) => g.template === "readiness" && g.state === "blocked").length ?? 0) : 0;
   const items = shown(goals, filter === "all" ? "all" : "open").filter((g) => filter !== "attention" || actions.has(g.id));
   const questions = [...actions.values()].filter((a) => a.kind === "question").length;
@@ -215,16 +215,10 @@ function List({ host, theme, navigation }: PluginSurfaceProps) {
               <Text style={{ color: c.foregroundMuted }}>View actions →</Text>
             </Pressable>
           )}
-          {settings.values.goalMode !== "monitor" && (
-            <PrList data={pr} theme={theme} onlyOpen={filter !== "all"} attention={filter === "attention"} />
-          )}
+          <PrList data={pr} theme={theme} onlyOpen={filter !== "all"} attention={filter === "attention"} />
           {!items.length && !(filter === "attention" && blockedPrs) && (
             <Text style={{ color: c.foregroundMuted }}>
-              {goals.length
-                ? "No goals match this filter."
-                : settings.values.goalMode === "monitor"
-                  ? "Monitor mode is on. Choose an active mode in Paseo Goals settings to start goals."
-                  : "Open a regular chat and select the ring next to the message box."}
+              {goals.length ? "No goals match this filter." : "Open a regular chat and select the ring next to the message box."}
             </Text>
           )}
           {items.map((g) => {

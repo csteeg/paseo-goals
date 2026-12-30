@@ -7,7 +7,7 @@ import { goalDetail, sameStory, type StoryKey, type GoalMode } from "../../share
 import type { goalChange, GoalResponse } from "../../shared/rpc/goals.ts";
 import { goalCheckout } from "../system.ts";
 import { agentAllowed, effectiveMode, eligible, sensitive, targetOf } from "./policy.ts";
-import { bounded, changeNative, NativeNotReady, nativeIdentity, readNative, type NativeSnapshot } from "./provider.ts";
+import { bounded, changeNative, NativeNotReady, nativeIdentity, readNative, type NativeCommand, type NativeSnapshot } from "./provider.ts";
 import { inspect, ready, validate } from "./verifier.ts";
 import { fingerprint } from "./state.ts";
 import { suggestionPrompt } from "./instructions.ts";
@@ -15,6 +15,8 @@ import { GoalRepository } from "./repository.ts";
 import {
   archiveScope,
   asSummary,
+  clearedByUser,
+  closeCleared,
   assess,
   conflict,
   createRecord,
@@ -56,6 +58,13 @@ export function reason(error: unknown) {
 const nativeProvider = (n: NativeSnapshot) => n.provider === "codex" || n.provider === "claude";
 const canWaitForNative = (n: NativeSnapshot) =>
   nativeProvider(n) && !!n.threadId && n.retryable !== false && n.state === "unknown" && !n.id && !n.objective;
+// Continue a paused or blocked goal with its current scope. Claude drops a goal once it ended or was paused.
+function restart(g: SavedGoal, n: NativeSnapshot): NativeCommand {
+  const objective = nativeObjective(g);
+  if (n.ended || n.state === "none") return { kind: "create", objective };
+  return objective === n.objective ? { kind: "resume" } : { kind: "revise", objective };
+}
+const inConflict = "This goal no longer matches the chat. The user can release it with Unlink locally in the goal ring.";
 const enabled = (mode: GoalMode) => mode !== "off" && mode !== "monitor";
 export class Goals {
   private readonly deps: GoalDeps;
@@ -414,9 +423,9 @@ export class Goals {
     requireGoal(await this.check(agentId, via.mode, via.nonce));
     if (!saved) return;
     const { n, target } = await this.context(p, agentId, true);
+    requireGoal(saved.state !== "conflict", inConflict);
     requireGoal(
       matchesBinding(saved, n) &&
-        saved.state !== "conflict" &&
         (saved.target === undefined || target === saved.target) &&
         (!saved.story || same(saved.story, this.deps.sources?.resolve(target))) &&
         (await this.check(agentId, via.mode, via.nonce)),
@@ -588,7 +597,10 @@ export class Goals {
       if (a.kind === "create" || a.kind === "propose") {
         requireGoal(!this.repo.incomplete, "Damaged goal record. Check goals-v1 and restart the plugin.");
         const current = this.find(agentId);
-        requireGoal(!id && revision === 0 && (!current || terminal(current)), "This session already has an open goal.");
+        requireGoal(
+          !id && revision === 0 && (!current || terminal(current)),
+          "This session already has an open goal." + (via ? " Read it, then propose the change with kind=revise." : ""),
+        );
         requireGoal(!occupied(n), "This session already has a native goal.");
         requireGoal(
           !nativeProvider(n) || !!n.threadId,
@@ -620,11 +632,12 @@ export class Goals {
           "This goal is complete or belongs to another session.",
         );
         observe(g, n);
+        requireGoal(g.state !== "stopped" || a.kind === "stop");
         requireGoal(
           !g.pending || a.kind === "verify" || a.kind === "stop" || (a.kind === "step" && !g.dispatched && g.pending.kind === "create"),
           "A change is already pending.",
         );
-        requireGoal(g.state !== "conflict" || a.kind === "stop", "Resolve the conflict in the native session first.");
+        requireGoal(g.state !== "conflict" || a.kind === "stop", inConflict);
       }
       const oldHead = g.head;
       const previousIncoming = g.incoming;
@@ -655,11 +668,14 @@ export class Goals {
           g.message = "Tracking only. Native controls are unavailable.";
         }
       } else if (a.kind === "revise" || a.kind === "acceptRevision" || a.kind === "acceptSource") {
+        const waiting = g.state === "paused" || g.state === "blocked";
         requireGoal(
-          !g.pending &&
-            (["active", "draft", "review"].includes(g.state) || (a.kind === "acceptSource" && ["paused", "blocked"].includes(g.state))),
-          "Resume the goal before revising it.",
+          !g.pending && (["active", "draft", "review"].includes(g.state) || (waiting && (via || a.kind !== "revise"))),
+          waiting ? "Resume the goal before revising it." : "This goal can change once the provider limit is lifted.",
         );
+        // The user accepts a proposal to continue with it, unless the story criteria still need a review.
+        const resume = waiting && a.kind === "acceptRevision" && !g.incoming;
+        requireGoal(!resume || !g.stale, "The goal status is out of date. Refresh the goal and try again.");
         if (a.kind === "revise" && via) {
           g.pendingScope = a.scope;
           g.message = a.reason;
@@ -699,7 +715,10 @@ export class Goals {
           g.choices = [];
           g.response = null;
           assess(g, g.head, this.deps.sources?.checks(g.story, g.prUrl) ?? null, now());
-          if (g.native && g.state === "active" && previous !== nativeObjective(g))
+          if (resume) {
+            if (g.native) queue(g, restart(g, n));
+            else g.state = "active";
+          } else if (g.native && g.state === "active" && previous !== nativeObjective(g))
             queue(g, { kind: "revise", objective: nativeObjective(g) });
         }
       } else if (a.kind === "dismissRevision") {
@@ -758,7 +777,7 @@ export class Goals {
         await this.save(g);
         return this.reply(g, mode, current.n, true, agentId);
       } else if (a.kind === "evidenceBatch") {
-        requireGoal(g.state !== "draft", "Start the goal before reporting evidence.");
+        requireGoal(g.state !== "draft", "Report evidence once the user has started the goal.");
         requireGoal(new Set(a.items.map((item) => item.criterionId)).size === a.items.length, "Report each criterion once.");
         const at = now();
         for (const { criterionId, note } of a.items) submitEvidence(g, { kind: "evidence", criterionId, note }, at);
@@ -786,8 +805,7 @@ export class Goals {
         else g.state = "paused";
       } else if (a.kind === "resume") {
         requireGoal(["paused", "blocked"].includes(g.state) && !g.stale && !g.incoming && !g.pendingScope);
-        if (g.native)
-          queue(g, g.provider === "claude" && g.manualPause ? { kind: "create", objective: g.nativeText! } : { kind: "resume" });
+        if (g.native) queue(g, restart(g, n));
         else g.state = "active";
       } else if (a.kind === "stop") {
         if ((g.state === "verified" || g.state === "completed") && g.native && !sameGoal(g, n))
@@ -989,6 +1007,12 @@ export class Goals {
   private async dispatch(p: Paseo, g: SavedGoal, n: NativeSnapshot, mode: GoalMode) {
     const cmd = g.pending;
     if (!cmd || g.dispatched || n.busy || !matchesBinding(g, n) || this.pendingGeneration.get(g.agentId) !== g.generation) return;
+    if (clearedByUser(g, n)) {
+      this.pendingGeneration.delete(g.agentId);
+      closeCleared(g);
+      await this.save(g);
+      return;
+    }
     // The turn that was running ended the goal, so there is nothing left to pause, revise or clear.
     const blocked = g.prior === "active" && n.state === "blocked" && !n.ended;
     const moot =

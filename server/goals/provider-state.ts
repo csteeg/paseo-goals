@@ -110,6 +110,15 @@ const verdict = z.object({
   }),
 });
 
+const goalMarkers = ["goal_status", "A hook blocked the turn", "No goal set"];
+// Claude writes no goal_status when a person clears a goal that it had already ended.
+const nothingToClear = z.object({
+  type: z.literal("system"),
+  subtype: z.literal("local_command"),
+  content: z.literal("<local-command-stdout>No goal set</local-command-stdout>"),
+  commandRun: z.object({ command: z.literal("goal"), args: z.string().regex(/^\s*(clear|reset|off|stop|none|cancel)\s*$/i) }),
+});
+
 // Bounded scan: only a complete start marker establishes identity. An end marker is
 // a clear, not proof of success. Replacing the condition gives a new run its own id.
 function transcriptReader(thread: string) {
@@ -118,9 +127,10 @@ function transcriptReader(thread: string) {
   return (lines: string[], complete: boolean): ObservedGoal | null | undefined => {
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i]!;
-      if (!line.includes("goal_status") && !line.includes("A hook blocked the turn")) continue;
+      if (!goalMarkers.some((text) => line.includes(text))) continue;
       const data = JSON.parse(line);
       if (data.sessionId !== thread || data.isSidechain === true) continue;
+      if (!latest && nothingToClear.safeParse(data).success) return null;
       if (data.type === "system" && typeof data.content === "string" && data.content.startsWith("A hook blocked the turn") && !latest)
         capped = true;
       if (data.type !== "attachment" || data.attachment?.type !== "goal_status") continue;
@@ -170,7 +180,7 @@ async function version(file: string) {
   if (!info.isFile() || !Number.isSafeInteger(Number(info.size))) throw invalid();
   return { size: Number(info.size), stamp: [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join("/") };
 }
-const marker = (data: Buffer) => data.includes("goal_status") || data.includes("A hook blocked the turn");
+const marker = (data: Buffer) => goalMarkers.some((text) => data.includes(text));
 
 // Scan from the end. Only materialize a split record if it contains a marker.
 // A very large ordinary tool result should not cause quadratic copying or a false limit.

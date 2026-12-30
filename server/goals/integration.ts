@@ -165,7 +165,7 @@ export function registerGoals(server: PluginServerContext, deps: GoalDeps) {
     rpc(async () => {
       const reply = await goals.change(paseo, input);
       // A panel request can arrive when there will be no turn-end hook.
-      if (reply.goal?.nativeStart === "queued" && ["create", "start", "resume"].includes(input.action.kind)) {
+      if (reply.goal?.nativeStart === "queued" && ["create", "start", "resume", "acceptRevision"].includes(input.action.kind)) {
         const start = goals.queuedStart(input.agentId);
         if (start) schedule(paseo, input.agentId, true, start);
       }

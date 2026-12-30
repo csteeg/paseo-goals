@@ -372,7 +372,8 @@ test("G08: actual tool schemas, direct calls, session identity and reopening", a
     assert.match(help, mode === "smart" || mode === "always" ? /kind:"create"/ : /kind:"propose"/);
     assert.match(help, /C4 supplies/);
     assert.doesNotMatch(help, /evidenceBatch/);
-    assert.ok(!tool.input.safeParse({ action: { kind: "propose", scope } }).success);
+    assert.match(tool.input.safeParse({ action: { kind: "propose", scope } }).error!.message, /Add original/);
+    assert.match(help, /original is the user's request/);
     assert.ok(!tool.input.safeParse({ action: { kind: "revise", scope } }).success);
     assert.ok(tool.input.safeParse({ action: { kind: "revise", scope, reason: "New requirement" } }).success);
     assert.ok(!tool.input.safeParse({ action: { kind: "answer", answer: "yes" } }).success);

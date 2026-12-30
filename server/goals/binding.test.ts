@@ -11,7 +11,7 @@ import type { Host, Preferences } from "./ports.ts";
 import type { NativeCommand, NativeSnapshot } from "./provider.ts";
 import type { GoalAction, GoalDetail } from "../../shared/goals/model.ts";
 
-const create: GoalAction = {
+const create = {
   kind: "create",
   original: "Deploy it",
   scope: {
@@ -22,7 +22,7 @@ const create: GoalAction = {
     checkPr: false,
     requiresCode: false,
   },
-};
+} satisfies GoalAction;
 
 async function setup(t: TestContext, provider: "claude" | "codex") {
   const folder = await mkdtemp(join(tmpdir(), "paseo-goals-"));
@@ -43,6 +43,7 @@ async function setup(t: TestContext, provider: "claude" | "codex") {
     workspaceId: "w",
   };
   const sent: NativeCommand["kind"][] = [];
+  const objectives: string[] = [];
   const delivery = { confirmed: true };
   const deps: GoalDeps = {
     folder,
@@ -53,6 +54,7 @@ async function setup(t: TestContext, provider: "claude" | "codex") {
       sent.push(command.kind);
       if (!delivery.confirmed) return { ...native, state: "unknown" };
       if (command.kind === "pause") Object.assign(native, { id: null, objective: null, state: "none" });
+      if ("objective" in command) objectives.push(command.objective);
       if ("objective" in command) Object.assign(native, { id: randomUUID(), objective: command.objective, state: "active", ended: false });
       return { ...native };
     },
@@ -69,11 +71,22 @@ async function setup(t: TestContext, provider: "claude" | "codex") {
     });
     return (last = reply.goal!);
   }
+  // The same call as the agent's tool makes, with the agent's rights.
+  const asAgent = async (action: GoalAction) => {
+    const via = { nonce: goals.opened("test", false), mode: "smart" as const };
+    const request = {
+      agentId: "test",
+      requestId: randomUUID(),
+      ...(action.kind === "create" ? { revision: 0 } : { id: last!.id, revision: last!.revision }),
+      action,
+    };
+    return (last = (await goals.change(host, request, via)).goal!);
+  };
   const read = async () => (last = (await goals.read(host, "test")).goal!);
-  const idle = () => goals.afterTurn(host, "test", true);
+  const idle = (success = true) => goals.afterTurn(host, "test", success);
   const use = (goal: GoalDetail) => (last = goal);
   const get = async (id: string) => (await goals.read(host, "test", id)).goal!;
-  return { apply, read, idle, use, get, native, sent, delivery, prefs };
+  return { apply, asAgent, read, idle, use, get, native, sent, objectives, delivery, prefs };
 }
 
 test("a Claude goal keeps its binding when compaction gives it a new id", async (t) => {
@@ -285,4 +298,118 @@ test("a code goal only closes on evidence tied to the current commit", () => {
   assert.equal(close(null, null), "review");
   assert.equal(close("b", "a"), "review");
   assert.equal(close("b", "b"), "verified");
+});
+
+const revised: GoalAction = {
+  kind: "revise",
+  reason: "Asked for another goal",
+  scope: { ...create.scope, objective: "Deploy to the new host" },
+};
+
+test("the agent can propose another goal while it is blocked or paused, and it continues once the user accepts", async (t) => {
+  for (const [provider, stopped, sent] of [
+    ["claude", { state: "blocked", ended: true }, ["create", "create"]],
+    ["claude", { state: "blocked" }, ["create", "revise"]],
+    ["claude", "pause", ["create", "pause", "create"]],
+    ["codex", { state: "blocked" }, ["create", "revise"]],
+    ["codex", { state: "paused" }, ["create", "revise"]],
+  ] as const) {
+    const f = await setup(t, provider);
+    await f.apply(create);
+    if (stopped === "pause") await f.apply({ kind: "pause" });
+    else Object.assign(f.native, stopped);
+    const before = (await f.read()).state;
+    assert.ok(before === "blocked" || before === "paused");
+    const proposal = await f.asAgent(revised);
+    assert.equal(proposal.state, before);
+    assert.equal(proposal.scope.objective, "Deploy the service");
+    await assert.rejects(f.asAgent({ kind: "acceptRevision" }), /does not allow/);
+    assert.equal(f.objectives.length, 1);
+    const accepted = await f.apply({ kind: "acceptRevision" });
+    assert.equal(accepted.state, "active");
+    assert.equal(accepted.scope.objective, "Deploy to the new host");
+    assert.deepEqual(f.sent, sent);
+    assert.match(f.objectives[1]!, /^Deploy to the new host\n/);
+    assert.equal((await f.read()).state, "active");
+  }
+});
+
+test("a declined proposal leaves a blocked goal as it was", async (t) => {
+  const f = await setup(t, "claude");
+  await f.apply(create);
+  Object.assign(f.native, { state: "blocked", ended: true });
+  await f.read();
+  await f.asAgent(revised);
+  const declined = await f.apply({ kind: "dismissRevision" });
+  assert.equal(declined.state, "blocked");
+  assert.equal(declined.scope.objective, "Deploy the service");
+  assert.deepEqual(f.sent, ["create"]);
+});
+
+test("an accepted change waits for the running turn, and Resume uses it when that turn fails", async (t) => {
+  for (const success of [true, false]) {
+    const f = await setup(t, "claude");
+    await f.apply(create);
+    Object.assign(f.native, { state: "blocked", ended: true, busy: true });
+    await f.read();
+    await f.asAgent(revised);
+    assert.equal((await f.apply({ kind: "acceptRevision" })).state, "pending");
+    assert.deepEqual(f.sent, ["create"]);
+    f.native.busy = false;
+    await f.idle(success);
+    if (!success) {
+      assert.equal((await f.read()).state, "blocked");
+      await f.apply({ kind: "resume" });
+    }
+    assert.equal((await f.read()).state, "active");
+    assert.deepEqual(f.sent, ["create", "create"]);
+    assert.match(f.objectives[1]!, /^Deploy to the new host\n/);
+  }
+});
+
+test("an accepted change does not start while the native status is unknown", async (t) => {
+  const f = await setup(t, "claude");
+  await f.apply(create);
+  Object.assign(f.native, { state: "blocked", ended: true });
+  await f.read();
+  await f.asAgent(revised);
+  const { id, objective } = f.native;
+  Object.assign(f.native, { state: "unknown", id: null, objective: null, ended: undefined });
+  await assert.rejects(f.apply({ kind: "acceptRevision" }), /Refresh/);
+  Object.assign(f.native, { state: "blocked", id, objective, ended: true });
+  assert.equal((await f.read()).pendingScope?.objective, "Deploy to the new host");
+  assert.equal((await f.apply({ kind: "acceptRevision" })).state, "active");
+});
+
+test("a goal the user cleared in Claude Code closes and makes room for a new one", async (t) => {
+  for (const before of ["active", "blocked", "queued"] as const) {
+    const f = await setup(t, "claude");
+    await f.apply(create);
+    if (before === "blocked") Object.assign(f.native, { state: "blocked", ended: true });
+    await f.read();
+    if (before === "queued") {
+      f.native.busy = true;
+      await f.apply({ kind: "pause" });
+    }
+    Object.assign(f.native, { state: "none", id: null, objective: null, ended: undefined, busy: false });
+    await f.idle();
+    const cleared = await f.read();
+    assert.equal(cleared.state, "stopped");
+    assert.equal(cleared.stale, false);
+    assert.equal(cleared.message, "Cleared in Claude Code.");
+    assert.equal((await f.apply(create)).state, "active");
+    assert.deepEqual(f.sent, ["create", "create"]);
+  }
+});
+
+test("a refused change names a step the reader can take", async (t) => {
+  const f = await setup(t, "codex");
+  await f.apply(create);
+  await assert.rejects(f.asAgent(create), /kind=revise/);
+  f.native.state = "limited";
+  await f.read();
+  await assert.rejects(f.asAgent(revised), /provider limit/);
+  Object.assign(f.native, { state: "active", id: "other", objective: "Another goal" });
+  assert.equal((await f.read()).state, "conflict");
+  await assert.rejects(f.asAgent(revised), /Unlink locally/);
 });

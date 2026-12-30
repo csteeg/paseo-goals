@@ -94,10 +94,20 @@ test("Codex reads the saved thread and confirms each command through a fresh obs
   assert.equal(started.seconds, 47);
   assert.equal((await change({ kind: "revise", objective: "Doel B" })).objective, "Doel B");
   assert.equal((await change({ kind: "pause" })).state, "paused");
-  await assert.rejects(change({ kind: "revise", objective: "Doel C" }));
+  // A new objective also makes a paused Codex goal active again.
+  assert.equal((await change({ kind: "revise", objective: "Doel C" })).state, "active");
+  assert.equal((await change({ kind: "pause" })).state, "paused");
   assert.equal((await change({ kind: "resume" })).state, "active");
   assert.equal((await change({ kind: "clear" })).state, "none");
-  assert.deepEqual(host.sent, ["/goal Doel A", "/goal Doel B", "/goal pause", "/goal resume", "/goal clear"]);
+  assert.deepEqual(host.sent, [
+    "/goal Doel A",
+    "/goal Doel B",
+    "/goal pause",
+    "/goal Doel C",
+    "/goal pause",
+    "/goal resume",
+    "/goal clear",
+  ]);
 });
 
 test("unknown storage, unsupported status, config override and unavailable provider cannot claim an empty thread", async (t) => {
@@ -209,6 +219,24 @@ test("Claude ignores another session and sidechains, verifies the original start
   assert.equal(transcriptGoal(thread, [start, record(true, { unfinished: true })], true)?.state, "blocked");
   assert.equal(transcriptGoal(thread, [start, record(true, { sentinel: true })], true), null);
   assert.throws(() => transcriptGoal(thread, [record(true)], true));
+  // Claude had already ended the goal, so /goal reset only answers that there is none.
+  const command = (args: string, over = {}) =>
+    JSON.stringify({
+      type: "system",
+      subtype: "local_command",
+      sessionId: thread,
+      isSidechain: false,
+      content: "<local-command-stdout>No goal set</local-command-stdout>",
+      commandRun: { command: "goal", args },
+      ...over,
+    });
+  const ended = [start, record(true, { unfinished: true })];
+  assert.equal(transcriptGoal(thread, [...ended, command("reset")], true), null);
+  assert.equal(transcriptGoal(thread, [...ended, command("reset"), start], true)?.state, "active");
+  // Asking for the status is not a reset, and neither is quoted text or another session.
+  assert.equal(transcriptGoal(thread, [...ended, command("")], true)?.state, "blocked");
+  assert.equal(transcriptGoal(thread, [...ended, command("reset", { type: "user" })], true)?.state, "blocked");
+  assert.equal(transcriptGoal(thread, [...ended, command("reset", { sessionId: marker })], true)?.state, "blocked");
   assert.throws(() => transcriptGoal(thread, [], false));
   assert.throws(() => transcriptGoal(thread, [start, record(true, { condition: "Iets anders" })], true));
 });
@@ -278,6 +306,15 @@ test("Long Claude sessions distinguish absent, early, split and recently cleared
   assert.equal((await read()).state, "none");
   await writeFile(file, start + "\n" + padding + record(true) + "\n");
   assert.equal((await read()).state, "complete");
+  const reset = {
+    type: "system",
+    subtype: "local_command",
+    sessionId: thread,
+    content: "<local-command-stdout>No goal set</local-command-stdout>",
+    commandRun: { command: "goal", args: "reset" },
+  };
+  await appendFile(file, JSON.stringify(reset) + "\n" + padding);
+  assert.equal((await read()).state, "none");
   const trailing = JSON.stringify({ x: "a".repeat(512 * 1024 - 100) }) + "\n";
   await writeFile(file, padding + start + "\n" + trailing);
   assert.equal((await read()).id, marker);

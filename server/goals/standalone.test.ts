@@ -764,7 +764,7 @@ test("The published schema types the goal version and a client that sends it as 
   assert.ok(!reply.isError, reply.text);
   assert.equal(JSON.parse(reply.text!).goal.revision, revision + 1);
   const stale = await tool.execute(parse({ id, revision: String(revision), action }), ctx);
-  assert.equal(stale.text, "The goal changed. Reopen it.");
+  assert.equal(stale.text, "The goal changed. Read it again before continuing.");
   for (const bad of ["", " ", "-1", "1.5", "1e3", "0x6", "six", "9".repeat(20), -1, 1.5, null, true]) {
     assert.throws(() => parse({ id, revision: bad, action }), `revision ${JSON.stringify(bad)}`);
     assert.equal(tool.input.safeParse({ id, revision: bad, action }).success, false);
@@ -805,10 +805,13 @@ test("Smart loads guidance on demand without changing goals or prompting on ever
   await send({ kind: "pause" });
   const paused = await send({ kind: "read" });
   assert.match(paused.instructions, /resume/);
+  assert.match(paused.instructions, /kind=revise/);
+  const proposal = await send({ kind: "revise", reason: "Another goal", scope: { ...start.scope, objective: "Compare three options" } });
+  assert.match(proposal.instructions, /goal ring[^.]*accept or decline/);
   const stopped = await engine.goals.change(f.host, {
     agentId: "test",
-    id: paused.goal.id,
-    revision: paused.goal.revision,
+    id: proposal.goal.id,
+    revision: proposal.goal.revision,
     requestId: randomUUID(),
     action: { kind: "stop" },
   });

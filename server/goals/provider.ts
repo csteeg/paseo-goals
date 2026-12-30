@@ -187,7 +187,7 @@ function objectiveText(value: string) {
 function argument(before: NativeSnapshot, command: NativeCommand) {
   if ("objective" in command) {
     const text = objectiveText(command.objective);
-    const running = before.state === "active" || (before.provider === "claude" && before.state === "blocked" && !before.ended);
+    const running = ["active", "blocked", "paused"].includes(before.state) && !before.ended;
     if (command.kind === "create" ? before.state !== "none" && !before.ended : !running || text === before.objective)
       throw new Error(changed);
     return text;

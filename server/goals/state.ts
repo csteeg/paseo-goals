@@ -36,7 +36,7 @@ export const savedGoal = goalDetail.extend({
 export type SavedGoal = z.infer<typeof savedGoal>;
 export const terminal = (g: GoalSummary) => g.state === "completed" || g.state === "verified" || g.state === "stopped";
 export class GoalError extends Error {}
-export function requireGoal(condition: unknown, message = "The goal changed. Reopen it."): asserts condition {
+export function requireGoal(condition: unknown, message = "The goal changed. Read it again before continuing."): asserts condition {
   if (!condition) throw new GoalError(message);
 }
 
@@ -263,6 +263,21 @@ export function conflict(g: SavedGoal, reason: string) {
   g.message = reason;
   g.stale = true;
 }
+/** Claude only: a missing Codex row does not prove that a person cleared the goal. */
+export function clearedByUser(g: SavedGoal, n: NativeSnapshot) {
+  const waiting = !g.pending || (!g.dispatched && g.pending.kind !== "create");
+  return g.provider === "claude" && g.native && !g.manualPause && n.state === "none" && waiting;
+}
+export function closeCleared(g: SavedGoal) {
+  g.state = "stopped";
+  g.native = false;
+  g.nativeId = null;
+  g.nativeText = null;
+  g.pending = null;
+  g.question = null;
+  g.stale = false;
+  g.message = "Cleared in Claude Code.";
+}
 /** Reconcile a previously persisted intent only with a positive acknowledgement. No resend on uncertain delivery. */
 export function observe(g: SavedGoal, n: NativeSnapshot) {
   if (!g.native || g.state === "stopped" || g.state === "conflict") return;
@@ -288,6 +303,10 @@ export function observe(g: SavedGoal, n: NativeSnapshot) {
   if (!g.sourceStale && g.stale) {
     g.stale = false;
     g.message = "";
+  }
+  if (clearedByUser(g, n)) {
+    closeCleared(g);
+    return;
   }
   const op = g.pending;
   if (op && !g.dispatched) return;

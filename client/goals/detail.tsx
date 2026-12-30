@@ -162,8 +162,14 @@ function ScopeChanges({ goal, c, busy, submit, writable }: { goal: Detail; writa
           </Text>
           {writable && (
             <View style={row}>
-              {canRevise(goal) && (
-                <Action c={c} label="Accept changes" icon="Check" disabled={busy} onPress={() => void submit({ kind: "acceptRevision" })} />
+              {goal.state !== "limited" && (
+                <Action
+                  c={c}
+                  label={(goal.state === "paused" || goal.state === "blocked") && !goal.incoming ? "Accept and resume" : "Accept changes"}
+                  icon="Check"
+                  disabled={busy}
+                  onPress={() => void submit({ kind: "acceptRevision" })}
+                />
               )}
               <Action c={c} label="Decline" icon="X" disabled={busy} onPress={() => void submit({ kind: "dismissRevision" })} />
             </View>

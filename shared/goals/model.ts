@@ -145,8 +145,9 @@ export const goalDetail = goalSummary.extend({
 export type GoalDetail = z.infer<typeof goalDetail>;
 const evidenceItem = z.object({ criterionId: text(80), note: text(600) });
 export const evidenceBatch = z.object({ kind: z.literal("evidenceBatch"), items: z.array(evidenceItem.strict()).min(1).max(81) });
+const original = z.string("Add original next to scope: the user's request in their own words.").trim().min(1).max(2000);
 export const goalAction = z.discriminatedUnion("kind", [
-  z.object({ kind: z.enum(["create", "propose"]), scope: goalScope, original: text(2000) }),
+  z.object({ kind: z.enum(["create", "propose"]), scope: goalScope, original }),
   z.object({ kind: z.literal("revise"), scope: goalScope, reason: text(300) }),
   z.object({
     kind: z.literal("step"),
